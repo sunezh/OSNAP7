@@ -1,0 +1,20 @@
+v {xschem version=3.4.5 file_version=1.2
+* OSNAP7 ASAP7 model and corner block. Place one at the top level of each testbench.
+* It writes   .lib "<models>/asap7.lib" <corner>   with corner tt, ff or ss.
+* asap7.lib loads the BSIM-CMG device model (bsimcmg.osdi) itself.
+}
+G {}
+K {type=netlist_commands
+template="name=CORNER only_toplevel=true corner=tt"
+format="tcleval(.lib \\"$::ASAP7_MODELS/asap7.lib\\" @corner
+)"
+}
+V {}
+S {}
+E {}
+L 4 0 0 160 0 {}
+L 4 160 0 160 50 {}
+L 4 160 50 0 50 {}
+L 4 0 50 0 0 {}
+T {ASAP7 models} 10 6 0 0 0.3 0.3 {}
+T {corner: @corner} 10 28 0 0 0.25 0.25 {}

@@ -1,0 +1,27 @@
+#### OSNAP7: ASAP7 for Xschem
+#
+# Loaded in one of two ways:
+#  * by the TinyTapeout_Flows schematic xschemrc, which sources
+#    $PDK_ROOT/$PDK/libs.tech/xschem/xschemrc. `source OSNAP7/env.sh` points PDK_ROOT and
+#    PDK here.
+#  * standalone, by starting xschem in this directory.
+#
+# Symbols:  asap7/{nmos,pmos}_{slvt,lvt,rvt,sram}.sym  and  asap7/corner.sym
+# Examples: asap7_tests/
+
+#### MODELS
+# The models are the Nix build link that env.sh creates next to this directory.
+# asap7/corner.sym writes $ASAP7_MODELS/asap7.lib into the netlist.
+set ASAP7_XSCHEM [file dirname [file normalize [info script]]]
+set ASAP7_MODELS [file join [file dirname $ASAP7_XSCHEM] ngspice]
+if {![file exists $ASAP7_MODELS/asap7.lib]} {
+  puts stderr "OSNAP7: no ASAP7 models at $ASAP7_MODELS; run: source <OSNAP7>/env.sh"
+}
+
+#### LIBRARY PATH
+# For standalone use. The template's xschemrc replaces this after sourcing the file, and
+# adds this directory to its own path.
+set XSCHEM_LIBRARY_PATH {}
+append XSCHEM_LIBRARY_PATH ${XSCHEM_SHAREDIR}/xschem_library
+append XSCHEM_LIBRARY_PATH :[pwd]
+append XSCHEM_LIBRARY_PATH :$ASAP7_XSCHEM

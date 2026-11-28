@@ -1,0 +1,4 @@
+# Nix build link created by env.sh (points into /nix/store)
+/pdk/asap7/libs.tech/ngspice
+# Output of scripts/verify.sh
+/build/
