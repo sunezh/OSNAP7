@@ -180,6 +180,7 @@ Xschem's headless netlisting (`-x`, no window) needs no X server, as the measure
   - nixpkgs marks Xschem as broken on macOS.
 
   Checking Xschem on a macOS runner would therefore mean compiling Xschem, plus Tk and cairo with X11, on every run. The models and the ngspice decks need only ngspice, which Homebrew (47) and nixpkgs (45) both provide prebuilt.
+- **nix-shell on macOS runners.** `nix-shell` starts the bash it finds through `<nixpkgs>`. Without a nixpkgs channel, as on a fresh CI installation, it falls back to the bash on PATH. On macOS that is `/bin/bash` 3.2, which nixpkgs' setup refuses. A tool environment built with `nix-build` and put on PATH avoids the question entirely.
 - **Starting a workflow by hand.** GitHub can only start a workflow manually once the workflow file is on the default branch. A release-packaging workflow that is meant to be tried on a branch first therefore can't rely on manual runs. Building the packages as part of the normal push workflow avoids that.
 
 ### What a release workflow has to respect

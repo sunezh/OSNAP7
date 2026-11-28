@@ -182,7 +182,7 @@ Options:
 - `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM, 16 on x86-64), for machines without Xschem.
 - `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
-- `nix-shell nix/shell.nix` gives the reference tools (Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models; ngspice only on macOS).
+- `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS).
 
 **Continuous integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the script on every push and pull request, and weekly, on clean GitHub machines:
 
@@ -204,7 +204,7 @@ Each Nix job also builds that platform's release package and compares it with th
 | `nix/models.nix` | The Nix route. Builds the models from the pinned files with OpenVAF-Reloaded from nixpkgs (prebuilt on cache.nixos.org), compiling `bsimcmg.osdi` with `--target_cpu generic` so it runs on any CPU of its architecture. `asap7.lib`'s sections load that OSDI themselves. |
 | `models/build.py` | The route without Nix. Installs the prebuilt models on Linux x86-64 and Apple Silicon. On Intel Macs, or with `--compile`, it compiles them with OpenVAF-Reloaded's official release; on macOS it first re-signs that release's libraries, whose published signatures are invalid. OpenVAF's Linux release isn't used by default because it needs a system-wide LLVM 21. |
 | `models/package.py` | For maintainers and CI: packs the Nix-built models into a reproducible release asset for `build.py` (one per platform), recording the inputs they were built from. `--check` compares a package with the pinned one; `--assets DIR` prints the `"assets"` block for `sources.json`. |
-| `nix/shell.nix` | The reference tools (Xschem and ngspice) from the pinned nixpkgs, for CI and local checks. |
+| `nix/tools.nix` | The reference tools (Xschem and ngspice) from the pinned nixpkgs, for CI and local checks. |
 | `.github/workflows/ci.yml` | Continuous integration (see [Checking an installation](#checking-an-installation)) and the release packages. |
 | `env.sh` | Uses the models `build.py` installed if present, after checking they were installed for this platform and location; otherwise builds them with Nix into the link `pdk/asap7/libs.tech/ngspice`, which keeps them safe from Nix garbage collection. Exports `PDK_ROOT`, `PDK=asap7` and `ASAP7_MODELS`. Works in bash and zsh. |
 | `pdk/asap7/libs.tech/xschem/xschemrc` | Sourced by the template's xschemrc through `$PDK_ROOT/$PDK`, or by your own xschemrc. It only appends to the library path. |
