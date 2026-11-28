@@ -27,7 +27,7 @@ In Xschem:
 Notes on `env.sh`:
 - **Requires ngspice 44 or newer.** The template shell provides 45. A distribution's older ngspice (e.g. `/usr/bin/ngspice`, version 42) can't load the models, and `env.sh` warns if that's the one on PATH.
 - **Bash only.** It must be *sourced*, not executed.
-- **First run** builds the models: under a minute, or about 15 s when the template's cachix cache already has its inputs. After that it only checks the build (about 3 s).
+- **First run** builds the models in about a minute: it downloads a pinned nixpkgs, the ASAP7 repository and a prebuilt OpenVAF, then compiles the model (about 5 s). After that it only checks the build (about 2 s). Only the first run needs network access.
 - **Re-run after every `./env.sh`.** The template shell sets `PDK=sky130A` each time it starts. Leaving and re-entering the template shell is also how you switch back to sky130.
 - **Without the template:** source `env.sh` in any shell that has xschem and ngspice, then run `xschem` from `pdk/asap7/libs.tech/xschem/`.
 
@@ -123,16 +123,17 @@ Options:
 
 | File | Role |
 |---|---|
-| `nix/models.nix` | Takes the ASAP7 cards and the BSIM-CMG Verilog-A from [EDA-Packaged](https://github.com/OmarSiwy/EDA-Packaged) (pinned revision). Compiles `bsimcmg.osdi` with `openvaf-r --target_cpu generic`; EDA-Packaged's cached build uses AVX-512 instructions and crashes ngspice on CPUs without them. Writes an `asap7.lib` whose sections load that OSDI themselves. |
+| `nix/models.nix` | Builds the models from pinned original sources: the ASAP7 cards from [asap7_pdk_r1p7](https://github.com/The-OpenROAD-Project/asap7_pdk_r1p7), BSIM-CMG 111.0.0 from OpenVAF-Reloaded's source tree, and OpenVAF-Reloaded from nixpkgs (prebuilt on cache.nixos.org). Compiles `bsimcmg.osdi` with `openvaf-r --target_cpu generic` so it runs on any CPU of its architecture, and writes an `asap7.lib` whose sections load that OSDI themselves. |
+| `nix/asap7_models.py` | Makes BSIM-CMG a 4-terminal device named `bsimcmg` and converts the ASAP7 HSPICE cards (BSIM-CMG 107) for it. Stops the build if the upstream text it edits ever changes. |
 | `env.sh` | Builds the models into the link `pdk/asap7/libs.tech/ngspice` (which keeps them safe from Nix garbage collection) and exports `PDK_ROOT`, `PDK=asap7` and `ASAP7_MODELS`. |
 | `pdk/asap7/libs.tech/xschem/xschemrc` | Sourced by the template's xschemrc through `$PDK_ROOT/$PDK`; it also works standalone. |
 | `scripts/gen_symbols.py` | Generates the 8 transistor symbols. Change the script, not the `.sym` files. |
 | `scripts/verify.sh`, `scripts/paper_check.py`, `scripts/decks/` | Checks: the headless installation check; the comparison with the ASAP7 paper; the hand-written reference netlists. |
 
-EDA-Packaged is a third-party repository (the template depends on it too). OSNAP7 pins a revision, so builds stay reproducible as long as that revision remains on GitHub. Its public `omarsiwy` cachix cache provides prebuilt downloads; without it, Nix compiles OpenVAF from source, which is slow but works. The first `source env.sh` needs network access, later runs do not.
+The only requirements are Nix and network access on the first run; everything comes from GitHub and the official NixOS cache. nixpkgs is pinned to a nixos-unstable revision because only that branch packages OpenVAF; that revision is cached for x86-64 Linux, ARM Linux and Apple Silicon.
 
-To move to a newer EDA-Packaged:
-1. Change `rev` in `nix/models.nix`.
+To update an input (nixpkgs, ASAP7):
+1. Change its revision and hash in `nix/models.nix`.
 2. Source `env.sh` again.
 3. Run `scripts/verify.sh`. If the models changed on purpose, update its reference values.
 
@@ -140,31 +141,45 @@ Background research and design decisions: [Research/resources.md](Research/resou
 
 ## Future work
 
+Task codes are stable; refer to them in issues, branches and commits (e.g. `MOD-3`).
+
 **Schematic library**
-- Standard cells: the ASAP7 `asap7sc7p5t` library as Xschem gate symbols backed by SPICE subcircuits.
-- 3-terminal transistor symbols, with the body set by a property as in sky130's `nfet3_*`.
-- Operating-point annotation: gm, Id and Vth shown on the symbols after a simulation.
+
+| Code | Task | Details |
+|---|---|---|
+| LIB-1 | Standard cells | The ASAP7 `asap7sc7p5t` library as Xschem gate symbols backed by SPICE subcircuits (converted to `N`-prefix devices with `l=20n`). |
+| LIB-2 | 3-terminal transistor symbols | Body set by a property, as in sky130's `nfet3_*`. |
+| LIB-3 | Operating-point annotation | gm, Id and Vth shown on the symbols after a simulation. |
 
 **Models**
-- Leakage accuracy: off-currents differ from the paper by up to 5×, mostly from gate-induced drain leakage. Comparing against BSIM-CMG 107, the version the cards were made for, would show whether the newer model is the cause.
-- Passive components: ASAP7 has no resistor or capacitor devices, so derive models from its layer descriptions. Candidates are metal resistors and metal-oxide-metal (MOM) capacitors in the BEOL stack (M1–M9), and MOS capacitors from the existing FinFETs. The public material gives geometry (the paper lists metal widths, pitches and aspect ratios) but no ohms per square or farads per area. Those have to be estimated from assumed copper resistivity at these line widths and a dielectric constant. OpenROAD-flow-scripts' ASAP7 platform publishes per-layer resistance and capacitance for routing, which could provide or cross-check the numbers. The results would be estimates, not foundry data.
-- Independence from EDA-Packaged: fetch the inputs from their original sources instead of a third-party repository. That means the ASAP7 model cards from `asap7_pdk_r1p7`, the BSIM-CMG Verilog-A, and OpenVAF-reloaded from its own repository. OSNAP7 would then do the card conversion for BSIM-CMG 111 itself (about 100 lines) and package OpenVAF. The cost: no prebuilt cache, so OpenVAF compiles from source on first use unless OSNAP7 publishes its own cache.
+
+| Code | Task | Details |
+|---|---|---|
+| MOD-1 | Leakage accuracy | Off-currents differ from the paper by up to 5×, mostly from gate-induced drain leakage. Compare against BSIM-CMG 107, the version the cards were made for, to see whether the newer model is the cause. |
+| MOD-2 | Passive components | ASAP7 has no resistors or capacitors. Derive metal resistors and MOM capacitors from the BEOL stack (M1–M9) and add MOS capacitors from the FinFETs. The paper gives geometry (widths, pitches, aspect ratios) but no Ω/□ or F/area, so these are estimated from assumed copper resistivity and dielectric constant. OpenROAD-flow-scripts' ASAP7 per-layer R/C can provide or cross-check the numbers. The results are estimates, not foundry data. |
+| MOD-3 | Independence from EDA-Packaged (**done**) | The models are built from original sources only (see How it works). Outputs are identical to the previous EDA-Packaged-based build: same cards, same results. |
 
 **Environment and tooling**
-- Template integration: let TinyTapeout_Flows select the PDK itself, for example `./env.sh analog asap7` or `PDK=asap7` in a project's config. Its shell would then fetch OSNAP7 and select ASAP7 on entry, so `source env.sh` is no longer needed after every `./env.sh`.
-- Standalone use, without TinyTapeout_Flows, for people with their own workflow who already have Xschem and ngspice 44 or newer installed: a short guide to using the symbols and models in any Xschem setup, and a way to skip `verify.sh`'s template check. Optionally, prebuilt models (the OSDI and the cards) published as a download, so that Nix is not needed at all; that would cover x86-64 Linux only, unless more platforms are built.
-- macOS: the template uses Homebrew there, and OSNAP7 currently needs Nix.
-- Continuous integration: run `scripts/verify.sh` (already fully headless) on every push.
-- Layout viewing in KLayout: the ASAP7 package ships a KLayout DRC deck and layer files. ASAP7 still cannot be fabricated.
+
+| Code | Task | Details |
+|---|---|---|
+| ENV-1 | Template integration | Let TinyTapeout_Flows select the PDK itself (e.g. `./env.sh analog asap7` or `PDK=asap7` in a project's config) and fetch OSNAP7, so `source env.sh` is no longer needed after every `./env.sh`. |
+| ENV-2 | Standalone use | For people with their own workflow who already have Xschem and ngspice 44 or newer: a guide to using the symbols and models in any Xschem setup, and a way to skip `verify.sh`'s template check. Optionally, prebuilt models (OSDI and cards) as a download, removing the need for Nix; that covers x86-64 Linux only unless more platforms are built. |
+| ENV-3 | macOS | The template uses Homebrew there, and OSNAP7 currently needs Nix. Also needed: zsh support in `env.sh`, and a test of the model build on Apple Silicon (it already evaluates there, and OpenVAF is cached for it). |
+| ENV-4 | Continuous integration | Run `scripts/verify.sh` (already fully headless) on every push. |
+| ENV-5 | Layout viewing in KLayout | Register the ASAP7 KLayout tech, layer and DRC files that ship with the PDK. For learning and area estimates only; ASAP7 cannot be fabricated. |
 
 **Project**
-- Choose a license.
+
+| Code | Task | Details |
+|---|---|---|
+| PRJ-1 | License | Choose a license for OSNAP7's own files. |
 
 ## Credits and licenses
 
-- **ASAP7 PDK:** L.T. Clark et al., Arizona State University and ARM. BSD-3-Clause. Fetched through EDA-Packaged, not stored here.
+- **ASAP7 PDK:** L.T. Clark et al., Arizona State University and ARM. BSD-3-Clause. Fetched from GitHub at build time, not stored here.
 - **ASAP7 paper** (the source of the reference values): L.T. Clark et al., *Microelectronics Journal* 53 (2016) 105–115. It is paywalled at the publisher, but a copy ships in the PDK repository as `docs/mej_paper_asap7.pdf`.
-- **BSIM-CMG Verilog-A:** UC Berkeley. ECL-2.0. Compiled locally by Nix, not stored here.
+- **BSIM-CMG Verilog-A:** UC Berkeley. ECL-2.0. Taken from OpenVAF-Reloaded's source tree, patched to 4 terminals (with a modification notice) and compiled locally by Nix, not stored here. The license texts are copied into the model build's `licenses/` folder.
 - **Transistor symbol drawings:** adapted from [xschem_sky130](https://github.com/StefanSchippers/xschem_sky130), © 2021 Stefan Frederik Schippers, Apache-2.0. The notice is kept in every generated symbol.
-- **OpenVAF-reloaded (`openvaf-r`):** GPL-3.0. Used as a build tool only.
+- **OpenVAF-Reloaded (`openvaf-r`, from nixpkgs):** GPL-3.0-or-later. Used as a build tool only.
 - **OSNAP7's own files:** no license chosen yet.

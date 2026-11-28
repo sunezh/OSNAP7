@@ -1,30 +1,56 @@
-# OSNAP7: ASAP7 device models for ngspice, compiled to run on any x86-64 CPU.
+# OSNAP7: ASAP7 device models for ngspice, built from original sources.
 #
 #   nix-build nix/models.nix -o pdk/asap7/libs.tech/ngspice     (env.sh runs this)
 #
-# Output (the directory $ASAP7_MODELS points to):
-#   bsimcmg.osdi  BSIM-CMG 111 compiled with `openvaf-r --target_cpu generic`. EDA-Packaged
-#                 compiles it for its CI machine's CPU (AVX-512), which crashes ngspice on
-#                 CPUs without AVX-512.
-#   asap7.lib     sections tt / ff / ss. Each section loads bsimcmg.osdi itself (pre_osdi)
-#                 and includes that corner's cards, so a netlist needs a single line:
-#                   .lib "$ASAP7_MODELS/asap7.lib" tt
+# Inputs, all pinned so nothing changes silently:
+#   nixpkgs      nixos-unstable, for OpenVAF-Reloaded (`openvaf`, binary openvaf-r). Only
+#                nixos-unstable packages it; this revision is prebuilt on cache.nixos.org
+#                for x86_64-linux, aarch64-linux and aarch64-darwin.
+#   ASAP7 PDK    The-OpenROAD-Project/asap7_pdk_r1p7: the HSPICE cards (BSD-3-Clause).
+#   BSIM-CMG     111.0.0 Verilog-A from OpenVAF-Reloaded's source tree (ECL-2.0).
 #
-# The cards and the Verilog-A source are read from EDA-Packaged's `asap7` package; nothing
-# in EDA-Packaged is changed. The revision is pinned so an upstream change
-# cannot silently change these models. To update: change `rev`, then `source env.sh`.
+# Output (the directory $ASAP7_MODELS points to):
+#   bsimcmg.osdi  BSIM-CMG as a 4-terminal device, compiled with `--target_cpu generic` so
+#                 it runs on any CPU of its architecture (a native build can contain
+#                 AVX-512 instructions that crash ngspice on CPUs without them).
+#   asap7.lib     sections tt / ff / ss. Each section loads bsimcmg.osdi itself (pre_osdi)
+#                 and includes that corner's card, so a netlist needs a single line:
+#                   .lib "$ASAP7_MODELS/asap7.lib" tt
+#   cards/        the ASAP7 cards converted for BSIM-CMG 111 (nix/asap7_models.py)
+#   licenses/     ASAP7 (BSD-3-Clause) and BSIM-CMG (ECL-2.0) license texts
+#
+# To update an input: change its rev and hash, `source env.sh`, then run scripts/verify.sh.
+# `system` only needs setting to check another platform, e.g.
+#   nix-instantiate nix/models.nix --argstr system aarch64-darwin
+{ system ? builtins.currentSystem }:
 let
-  rev = "13c09bb8d1d02ca6202be35aaf2ebc9c62c51952";
-  eda = builtins.getFlake "github:OmarSiwy/EDA-Packaged/${rev}";
-  system = builtins.currentSystem;
-  pkgs = eda.inputs.nixpkgs.legacyPackages.${system};
-  asap7 = eda.packages.${system}.asap7;
-  openvaf = eda.packages.${system}.openvaf;
+  nixpkgsRev = "2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
+  pkgs = import (builtins.fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/${nixpkgsRev}.tar.gz";
+    sha256 = "0fm3lxj743j3ksdhs31lb2sn9bkix3kvam2qb4hc8ipr2yzmbxbz";
+  }) { inherit system; };
+
+  asap7 = pkgs.fetchFromGitHub {
+    owner = "The-OpenROAD-Project";
+    repo = "asap7_pdk_r1p7";
+    rev = "58d72c9d291e186a77468586ab0c43d8a21eda6a";
+    hash = "sha256-/U+NHOPT+qL1I2h2q4WudvLYNxQmCwxtJ9KANe9PPpw=";
+  };
+  openvaf = pkgs.openvaf;
+  bsimcmg = "${openvaf.src}/integration_tests/BSIMCMG";
 in
 # runCommandCC rather than runCommand: openvaf-r links the .osdi with the C compiler.
-pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ openvaf ]; } ''
-  mkdir -p $out
-  openvaf-r --target_cpu generic ${asap7}/models/bsimcmg/bsimcmg.va -o $out/bsimcmg.osdi
+pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ openvaf pkgs.python3 ]; } ''
+  mkdir -p $out/cards $out/licenses
+  python3 ${./asap7_models.py} va ${bsimcmg} va
+  for c in TT FF SS; do
+    python3 ${./asap7_models.py} card ${asap7}/models/hspice/7nm_''${c}_160803.pm $out/cards/7nm_$c.pm
+  done
+  cp ${asap7}/LICENSE $out/licenses/ASAP7-LICENSE
+  cp va/LICENSE.txt $out/licenses/BSIM-CMG-LICENSE.txt
+  cp va/NOTICE.txt $out/licenses/BSIM-CMG-NOTICE.txt
+
+  (cd va && openvaf-r --target_cpu generic bsimcmg.va -o $out/bsimcmg.osdi)
   # openvaf-r exits 0 even when its link step fails, leaving only object files behind.
   test -f $out/bsimcmg.osdi
   rm -f $out/*.o $out/*.o[0-9]*
@@ -54,7 +80,7 @@ pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ openvaf ]; } ''
   .control
   pre_osdi $out/bsimcmg.osdi
   .endc
-  .include "${asap7}/models/cards/7nm_$C.pm"
+  .include "$out/cards/7nm_$C.pm"
   .endl $c
   EOF
   done

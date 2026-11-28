@@ -20,8 +20,7 @@ _osnap7_models="$_osnap7_dir/pdk/asap7/libs.tech/ngspice"
 
 # Always ask Nix: it is quick when nothing changed and rebuilds after nix/models.nix
 # changes. -o makes the link a garbage-collection root, so the models stay installed.
-if ! nix-build "$_osnap7_dir/nix/models.nix" -o "$_osnap7_models" \
-    --extra-experimental-features flakes >/dev/null; then
+if ! nix-build "$_osnap7_dir/nix/models.nix" -o "$_osnap7_models" >/dev/null; then
   echo "OSNAP7: model build failed; ASAP7 not enabled" >&2
   unset _osnap7_dir _osnap7_models
   return 1

@@ -13,6 +13,8 @@ Research for the OSNAP7 project (goal: everything needed to do ASAP7 schematic w
 
 ## 2. Resources and inventory
 
+*Sections 2–7 describe the first implementation, which took its inputs from EDA-Packaged. Since MOD-3 the inputs come from their original sources (§10); the outputs are identical.*
+
 | Resource | Where | Version | License | Role |
 |---|---|---|---|---|
 | ASAP7 package (`asap7`) | [OmarSiwy/EDA-Packaged](https://github.com/OmarSiwy/EDA-Packaged) → `nix/asap7.nix`, pinned at 13c09bb; package version `1.7-unstable-2024-07-18` | asap7_pdk_r1p7 @ 58d72c9 | PDK BSD-3; BSIM-CMG VA ECL-2.0; KLayout files BSD-2/BSD-3 | Model cards, BSIM-CMG Verilog-A, ngspice `.lib`, DRM, paper |
@@ -171,3 +173,29 @@ Recommendation: **A**.
 - **3-terminal variants** (bulk as a property, like sky130's `nfet3_*`): convenience only. Optional extra.
 - **OSNAP7's own license:** not set. The adapted drawings are Apache-2.0 and need attribution kept.
 - **Untested during research:** loading the OSDI twice (later verified: the first corner wins); Xschem GUI interaction (left to a manual check).
+
+## 10. Building the models from original sources (MOD-3)
+
+Goal: produce the same models without EDA-Packaged, taking every input from its original source. Researched 2026-11-27. Implemented the same day in `nix/models.nix` and `nix/asap7_models.py`: the converted cards are byte-identical to EDA-Packaged's, and all reference results are unchanged.
+
+| Input | Original source | Notes |
+|---|---|---|
+| ASAP7 model cards | [asap7_pdk_r1p7](https://github.com/The-OpenROAD-Project/asap7_pdk_r1p7) `models/hspice/7nm_{TT,FF,SS}_160803.pm` | HEAD is 58d72c9 (unchanged since 2024-07-18), the same revision EDA-Packaged pins. 3.4 MB repository, BSD-3-Clause. |
+| BSIM-CMG 111.0.0 Verilog-A | `integration_tests/BSIMCMG/` in the OpenVAF-Reloaded source (as packaged in nixpkgs, tag `v24.0.1mob`) | Byte-identical to EDA-Packaged's copy apart from its patch (below). ECL-2.0. |
+| OpenVAF-Reloaded | nixpkgs `openvaf` 24.0.1 (binary `openvaf-r`) | Only in nixos-unstable; not in nixos-25.11 or 26.05. At unstable revision 2786a2a7 it is prebuilt on cache.nixos.org for x86_64-linux, aarch64-linux and aarch64-darwin. GPL-3.0-or-later (build tool only). |
+
+### Findings
+
+- **Same results.** The BSIM-CMG source compiled with nixpkgs' `openvaf-r --target_cpu generic` (about 5 s) and paired with the same cards reproduces the reference Idsat of all eight devices to every printed digit. It contains no AVX-512 instructions.
+- **Output format unchanged.** The result is still OSDI 0.4, so the ngspice ≥ 44 requirement stays.
+- **Linker required.** nixpkgs' `openvaf-r` links the `.osdi` with the system C compiler, so the build needs one. It exits 0 when linking fails, so the build must check that the `.osdi` exists.
+- **The 4-terminal patch** applied by EDA-Packaged is small:
+  - rename `module bsimcmg_va(d, g, s, e, t)` to `module bsimcmg(d, g, s, e)`, so the model type matches the cards' `bsimcmg` and the thermal node `t` becomes internal;
+  - remove the `$port_connected(t)` warning block in `bsimcmg_body.include`;
+  - add a modification notice, as ECL-2.0 requires.
+- **The card conversion** is equally small:
+  - each `.model <name> nmos|pmos level = 72` becomes `.model <name> bsimcmg type=1|-1`;
+  - the parameters BSIM-CMG 111 no longer declares (`level`, `version`, `capmod`, `coremod`, `nseg`) are dropped;
+  - everything else is copied unchanged.
+- **Licensing.** EDA-Packaged has no license, so its conversion script cannot be reused. An independent implementation is needed; the transformation itself is described above.
+- **Effect on users:** none. Model names, the `bsimcmg` model type, the `asap7.lib` sections and the generated netlists all stay the same. The template keeps using EDA-Packaged for its own tools.
