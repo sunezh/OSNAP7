@@ -126,7 +126,9 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     archive = args.out / f"{TOP}-{key}.tar.gz"
     raw = io.BytesIO()
-    with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz, \
+    # compresslevel explicitly: Python's default has changed (9 up to 3.14, 6 in the Python
+    # of CI's macOS runner), and another level gives other bytes and another SHA-256.
+    with gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9, mtime=0) as gz, \
             tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
 
         def add(name: str, data: bytes, mode: int) -> None:

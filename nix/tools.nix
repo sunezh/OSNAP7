@@ -7,6 +7,9 @@
 # Xschem as broken on macOS, so there it has ngspice only: run `scripts/verify.sh
 # --no-xschem`, or use an Xschem from elsewhere (see the README).
 #
+# Also Python, for models/package.py: an archive's bytes (and so its SHA-256) depend on the
+# Python and zlib that compress it, so CI packs every release with this pinned one.
+#
 # A plain environment rather than a nix-shell: on macOS, nix-shell starts the bash it
 # finds through <nixpkgs> and, without a nixpkgs channel, falls back to macOS's bash 3.2,
 # which nixpkgs refuses.
@@ -28,7 +31,7 @@ let
 in
 pkgs.buildEnv {
   name = "osnap7-tools";
-  paths = [ pkgs.ngspice ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+  paths = [ pkgs.ngspice pkgs.python3 ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
     pkgs.xschem
     objdump
   ];

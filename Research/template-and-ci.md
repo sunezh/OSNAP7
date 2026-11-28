@@ -138,6 +138,10 @@ Consequences:
 
   A CI release job can therefore rebuild the package from the tagged commit and refuse to publish unless the hashes match.
 - **Not yet confirmed: reproducibility across machines and on macOS.** A CI build on a different machine reproducing the same hash would confirm the first. On macOS, ld64's UUIDs and ad-hoc signatures are content-derived and expected to be deterministic, but this is untested.
+- **Confirmed by CI (2026-11-28), with one condition.**
+  - A CI build on another machine reproduced the Linux x86-64 package exactly.
+  - On macOS, the models and the uncompressed archive were identical across two machines, but the compressed archive was not. gzip output depends on the compression level, and Python's default level differs between versions: 9 in 3.9, 3.12 and 3.14, and 6 in the Python of the macOS runner.
+  - A reproducible package therefore needs an explicit compression level. A pinned Python and zlib remove the remaining dependence on the host. zlib 1.3 and 1.3.2 produced identical output.
 - **Tags and package files are independent.** The package records only the model inputs (`asap7`, `bsimcmg`, `openvaf`, `nixpkgs`, the converter's SHA-256), not the release tag. A new release whose models are unchanged contains a byte-identical package, and an older release's asset stays valid. A release that only changes code doesn't need new assets.
 
 ## 8. Continuous integration on GitHub Actions

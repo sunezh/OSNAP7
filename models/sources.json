@@ -54,10 +54,14 @@
     }
   },
   "prebuilt": {
-    "_about": "Default route of models/build.py on Linux x86-64 and Apple Silicon: models built by nix/models.nix and published by models/package.py as GitHub release assets, so no compiler is needed (and OpenVAF's Linux release needs a system-wide LLVM 21). Download URL: https://github.com/<repo>/releases/download/<tag>/<file>. Must be rebuilt and re-released whenever the pins above or models/asap7_models.py change (build.py checks this).",
+    "_about": "Default route of models/build.py on Linux (x86-64 and ARM) and Apple Silicon: models built by nix/models.nix and published by models/package.py as GitHub release assets, so no compiler is needed (and OpenVAF's Linux release needs a system-wide LLVM 21). Download URL: https://github.com/<repo>/releases/download/<tag>/<file>. Must be rebuilt and re-released whenever the pins above or models/asap7_models.py change (build.py checks this).",
     "repo": "sunezh/OSNAP7",
-    "tag": "v0.1.0",
+    "tag": "v0.2.0",
     "assets": {
+      "linux-aarch64": {
+        "file": "osnap7-asap7-models-linux-aarch64.tar.gz",
+        "sha256": "ef1dffb8141082900de9e5765deab091f97b5a378268cd2ee7547c0317a21407"
+      },
       "linux-x86_64": {
         "file": "osnap7-asap7-models-linux-x86_64.tar.gz",
         "sha256": "bf95ff8cb9d5ac04b98fda99f7fef2b36901705488aead86a9e7519b595978aa"
