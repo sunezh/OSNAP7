@@ -55,7 +55,12 @@ jobs:
       - name: Put the reference tools from the pinned nixpkgs on PATH
         run: echo "$(nix-build nix/tools.nix --no-out-link)/bin" >> "$GITHUB_PATH"
       - name: Build the models with Nix and run verify.sh
-        run: bash -c 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
+        run: |
+          # nixpkgs' ngspice on macOS uses LLVM's OpenMP. Its transient analyses took ~100 s
+          # each on the macOS runner (Homebrew's ngspice: under 1 s). Testing whether OpenMP's
+          # idle threads are the cause.
+          if [ "$RUNNER_OS" = macOS ]; then export OMP_NUM_THREADS=1; fi
+          bash -c 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
       - name: Build the release package and compare it with models/sources.json
         run: |
           if ! python3 -B models/package.py --out dist --check; then
@@ -85,6 +90,10 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-26.04 # ngspice 45.2 and Xschem 3.4.4 (24.04's ngspice 42 is too old)
+            route: prebuilt
+            verify: ''
+          - platform: linux-aarch64
+            runner: ubuntu-26.04-arm
             route: prebuilt
             verify: ''
           - platform: macos-aarch64

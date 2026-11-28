@@ -191,6 +191,7 @@ Options:
 | Linux x86-64 | Nix | pinned nixpkgs | all |
 | Linux x86-64 (Ubuntu 26.04) | `build.py`, prebuilt | Ubuntu's ngspice and Xschem | all |
 | ARM Linux | Nix | pinned nixpkgs | all |
+| ARM Linux (Ubuntu 26.04) | `build.py`, prebuilt | Ubuntu's ngspice and Xschem | all |
 | Apple Silicon | Nix; `build.py` prebuilt; `build.py --compile` | ngspice from nixpkgs or Homebrew | models and decks (`--no-xschem`): nixpkgs' Xschem is broken on macOS, and MacPorts has no prebuilt one |
 
 Each Nix job also builds that platform's release package and compares it with the one `models/sources.json` pins. A difference is a warning on branches and a failure on release tags. Intel Macs are not tested.
