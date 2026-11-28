@@ -5,8 +5,9 @@
 #   /path/to/OSNAP7/scripts/verify.sh [--no-template] [--render]
 #
 # Checks
-#   1. Models: asap7.lib and bsimcmg.osdi exist (Nix build or models/build.py), and the
-#      OSDI has no AVX-512 instructions.
+#   1. Models: asap7.lib and bsimcmg.osdi exist (Nix build or models/build.py), env.sh
+#      accepts them (models/build.py: installed for this machine and this location), and
+#      the OSDI has no AVX-512 instructions.
 #   2. The hand-written decks in scripts/decks give the reference values below (model drift).
 #   3. Template integration: a throwaway block made from the template's own schematic files
 #      (read from the TinyTapeout_Flows clone's main branch; the clone is not modified)
@@ -52,12 +53,15 @@ mkdir -p "$OUT/log"
 
 # Reference values: hand-written decks, TT, 25 C, l=20n (ASAP7's fixed gate length),
 # generic OSDI, ngspice-45. l=20n because ASAP7's own device cells fix it there.
-declare -A REF=(
-  [n_slvt]=49.12 [n_lvt]=43.34 [n_rvt]=35.87 [n_sram]=26.52
-  [p_slvt]=44.75 [p_lvt]=38.92 [p_rvt]=31.86 [p_sram]=25.97
-  [tphl]=7.290e-12 [tplh]=8.378e-12
-  [f_tt]=34.22 [f_ff]=38.76 [f_ss]=29.64
-)
+# A function rather than an associative array, which macOS's bash 3.2 does not have.
+ref() {
+  case "$1" in
+    n_slvt) echo 49.12 ;; n_lvt) echo 43.34 ;; n_rvt) echo 35.87 ;; n_sram) echo 26.52 ;;
+    p_slvt) echo 44.75 ;; p_lvt) echo 38.92 ;; p_rvt) echo 31.86 ;; p_sram) echo 25.97 ;;
+    tphl) echo 7.290e-12 ;; tplh) echo 8.378e-12 ;;
+    f_tt) echo 34.22 ;; f_ff) echo 38.76 ;; f_ss) echo 29.64 ;;
+  esac
+}
 REF_TOL=0.01     # decks against the reference values
 MATCH_TOL=0.001  # Xschem netlists against the decks (same circuit, so identical)
 TBS="test_nmos test_pmos test_inv test_ringosc"
@@ -82,10 +86,14 @@ sim() { # DIR DECK LOG [CORNER]   (ngspice runs in DIR, as Xschem's Simulate run
   ( cd "$1" && "$NGSPICE" -b "$deck" > "$3" 2>&1 )
 }
 netlist_ok() { # NETLIST LOG LABEL
-  if [ -s "$1" ] && ! grep -q -i -E 'not found|error' "$2"; then
+  # Any "not found" or "error" line fails, except Xschem's Fontconfig message on systems
+  # without a fontconfig setup (the template's container on macOS): it does not affect netlists.
+  local problem
+  problem="$(grep -i -E 'not found|error' "$2" | grep -v '^Fontconfig error: ' | head -n 1)"
+  if [ -s "$1" ] && [ -z "$problem" ]; then
     ok "$3 ($(grep -c -E '^N' "$1") N-prefix device lines)"
   else
-    bad "$3: $(grep -i -E 'not found|error' "$2" | head -1)"
+    bad "$3: ${problem:-no netlist written}"
   fi
 }
 
@@ -101,14 +109,20 @@ fi
 echo "tools: $("$XSCHEM" -v 2>&1 | head -n 1), ngspice-$NGV"
 
 echo "1. Models"
-if [ -f "$ASAP7_MODELS/asap7.lib" ] && [ -f "$ASAP7_MODELS/bsimcmg.osdi" ]; then
-  if [ -L "$ASAP7_MODELS" ]; then route="Nix build $(readlink -f "$ASAP7_MODELS")"
-  else route="models/build.py: $(head -n 1 "$ASAP7_MODELS/build-info.txt" 2>/dev/null)"; fi
-  ok "models present ($route)"
-else
+if [ ! -f "$ASAP7_MODELS/asap7.lib" ] || [ ! -f "$ASAP7_MODELS/bsimcmg.osdi" ]; then
   bad "no models at $ASAP7_MODELS (see the README: source env.sh, or python3 models/build.py)"
   echo "$pass passed, $fail failed"; exit 1
 fi
+# env.sh's own check, so a folder installed for another platform or location (which only
+# fails later, in ngspice) is reported with its fix. For a Nix link it also runs nix-build.
+if ! envsh="$(bash -c 'source "$1"' verify.sh "$OSNAP7/env.sh" 2>&1)"; then
+  bad "env.sh does not accept the models in $ASAP7_MODELS:"
+  printf '%s\n' "$envsh" | grep -v '^OSNAP7: warning:' | sed 's/^/        /'
+  echo "$pass passed, $fail failed"; exit 1
+fi
+if [ -L "$ASAP7_MODELS" ]; then route="Nix build $(readlink "$ASAP7_MODELS")"
+else route="models/build.py: $(head -n 1 "$ASAP7_MODELS/build-info.txt" 2>/dev/null)"; fi
+ok "models present and accepted by env.sh ($route)"
 if [ "$(uname -m)" = x86_64 ] && command -v objdump >/dev/null 2>&1; then
   n=$(objdump -d "$ASAP7_MODELS/bsimcmg.osdi" | grep -c '%zmm')
   [ "$n" -eq 0 ] && ok "bsimcmg.osdi has no AVX-512 instructions" || bad "bsimcmg.osdi has $n AVX-512 instructions"
@@ -119,13 +133,13 @@ fi
 echo "2. Hand-written decks against reference values"
 sim "$OUT/log" "$DECKS/idsat.sp" "$OUT/log/deck_idsat"
 for k in n_slvt n_lvt n_rvt n_sram p_slvt p_lvt p_rvt p_sram; do
-  compare "deck idsat $k [uA/fin]" "$(value $k "$OUT/log/deck_idsat")" "${REF[$k]}" $REF_TOL
+  compare "deck idsat $k [uA/fin]" "$(value $k "$OUT/log/deck_idsat")" "$(ref $k)" $REF_TOL
 done
 sim "$OUT/log" "$DECKS/inv.sp" "$OUT/log/deck_inv"
-for k in tphl tplh; do compare "deck inverter $k [s]" "$(value $k "$OUT/log/deck_inv")" "${REF[$k]}" $REF_TOL; done
+for k in tphl tplh; do compare "deck inverter $k [s]" "$(value $k "$OUT/log/deck_inv")" "$(ref $k)" $REF_TOL; done
 for c in tt ff ss; do
   sim "$OUT/log" "$DECKS/ringosc.sp" "$OUT/log/deck_ringosc_$c" $c
-  compare "deck ring oscillator $c [GHz]" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" "${REF[f_$c]}" $REF_TOL
+  compare "deck ring oscillator $c [GHz]" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" "$(ref f_$c)" $REF_TOL
 done
 
 SETS=""

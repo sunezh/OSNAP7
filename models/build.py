@@ -7,14 +7,17 @@ For machines without Nix; with Nix installed, `source env.sh` builds the models 
 Needs Python 3.8+ and network access on the first run. Every download is checked against
 the SHA-256 pinned in models/sources.json.
 
-Linux x86-64   installs prebuilt models: the output of nix/models.nix, published as an
-               OSNAP7 GitHub release asset (models/package.py makes it). No compiler
-               needed. OpenVAF's own Linux release is not used by default because it needs
-               a system-wide LLVM 21 (libLLVM.so.21.1).
-macOS          compiles the models like nix/models.nix, with the official OpenVAF-Reloaded
-(Apple Silicon release binary (it bundles LLVM) and the same conversion script. Needs a C
- or Intel)     compiler as `cc` (xcode-select --install). Not yet tested.
---compile      compiles on Linux too (needs LLVM 21's shared library installed).
+Linux x86-64,  installs prebuilt models: the output of nix/models.nix, published as an
+Apple Silicon  OSNAP7 GitHub release asset (models/package.py makes it). No compiler
+               needed.
+Intel Mac      compiles the models like nix/models.nix, with the official OpenVAF-Reloaded
+               release binary (it bundles LLVM) and the same conversion script. Needs the
+               Xcode command-line tools (xcode-select --install). Untested.
+--compile      compiles instead of installing prebuilt models. Tested on Apple Silicon,
+               where the release's libraries are re-signed first (their signatures are
+               invalid, and macOS would stop openvaf-r). On Linux it needs `ld` and a
+               system-wide LLVM 21 (libLLVM.so.21.1), which is why OpenVAF's Linux release
+               is not used by default.
 --package FILE installs a prebuilt package from a local file instead of downloading it.
 
 Output, by default pdk/asap7/libs.tech/ngspice (where env.sh looks):
@@ -29,6 +32,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -151,7 +155,7 @@ def install_prebuilt(pins: dict, key: str, package: Path) -> Path:
     if not inputs.is_file() or json.loads(inputs.read_text()) != model_inputs(pins):
         fail("the prebuilt package was built from other inputs than models/sources.json pins.\n"
              "  Maintainers: rebuild (source env.sh), run models/package.py and publish a new release.\n"
-             "  Users: use the Nix route, or --compile if LLVM 21 is installed.")
+             "  Users: use the Nix route, or --compile (on Linux it needs LLVM 21 installed).")
     with open(folder / MARKER, "a") as f:
         f.write(f"Installed by models/build.py from {package.name} (release {prebuilt['tag']}).\n")
     return folder
@@ -170,22 +174,60 @@ def openvaf(pins: dict, key: str) -> tuple:
     binaries = sorted(dest.glob("**/bin/openvaf-r"))
     if not binaries:
         fail(f"no bin/openvaf-r in {archive.name}")
+    if platform.system() == "Darwin":
+        resign_invalid(binaries[0].parent.parent)
     return binaries[0], binaries[0].parent.parent / "lib"
+
+
+def resign_invalid(release: Path) -> None:
+    """macOS: sign the release's binaries ad hoc where their signature is invalid.
+
+    Apple Silicon kills a process that loads code whose signature does not match it
+    (SIGKILL, no message). OpenVAF-Reloaded's v24.0.1mob macOS release ships libLLVM, libz3
+    and libzstd like that. Files with a valid signature are left alone, so a fixed release
+    is used as published.
+    """
+    if not shutil.which("codesign"):
+        fail("codesign (part of macOS) is not on PATH; it is needed to re-sign OpenVAF's libraries")
+    resigned = []
+    for path in sorted(release.rglob("*")):
+        if path.is_symlink() or not path.is_file() or not (path.suffix == ".dylib" or path.name == "openvaf-r"):
+            continue
+        if subprocess.run(["codesign", "--verify", str(path)], capture_output=True).returncode == 0:
+            continue
+        result = subprocess.run(["codesign", "--force", "--sign", "-", str(path)],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            fail(f"could not re-sign {path.name} from the OpenVAF release: {result.stderr.strip()}")
+        resigned.append(path.name)
+    if resigned:
+        print(f"  re-signed {', '.join(resigned)} (ad hoc): their published signatures are invalid")
 
 
 def compile_osdi(binary: Path, libdir: Path, va: Path, osdi: Path) -> None:
     env = dict(os.environ)
-    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):  # the release's lib/ folder
-        env[var] = os.pathsep.join(p for p in (str(libdir), env.get(var, "")) if p)
+    if platform.system() == "Linux":  # the release's lib/ folder; the macOS binary finds it itself
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(
+            p for p in (str(libdir), env.get("LD_LIBRARY_PATH", "")) if p)
     result = subprocess.run([str(binary), "--target_cpu", "generic", str(va), "-o", str(osdi)],
                             cwd=osdi.parent, env=env)
     for leftover in osdi.parent.iterdir():  # object files left next to the output
         if re.fullmatch(r"bsimcmg\.o\d*", leftover.name):
             leftover.unlink()
+    macos = platform.system() == "Darwin"
+    if result.returncode < 0:  # killed by a signal, usually before printing anything
+        try:
+            name = signal.Signals(-result.returncode).name
+        except ValueError:
+            name = f"signal {-result.returncode}"
+        hint = (" On macOS this usually means a library with an invalid code signature; check "
+                f"with: codesign --verify {binary.parent.parent}/lib/*" if macos else "")
+        fail(f"openvaf-r was killed ({name}).{hint}")
     # openvaf-r exits 0 even when its link step fails, leaving only object files behind.
     if result.returncode != 0 or not osdi.is_file():
-        fail("openvaf-r did not produce bsimcmg.osdi. It needs a C compiler (`cc`), and on "
-             "Linux LLVM 21's shared library (libLLVM.so.21.1).")
+        needs = ("the Xcode command-line tools (its linker is clang)" if macos
+                 else "the linker `ld` and LLVM 21's shared library (libLLVM.so.21.1)")
+        fail(f"openvaf-r did not produce bsimcmg.osdi. It needs {needs}.")
     if platform.machine().lower() in ("x86_64", "amd64") and shutil.which("objdump"):
         listing = subprocess.run(["objdump", "-d", str(osdi)], capture_output=True, text=True).stdout
         if "%zmm" in listing:
@@ -194,9 +236,12 @@ def compile_osdi(binary: Path, libdir: Path, va: Path, osdi: Path) -> None:
 
 def compile_models(pins: dict, key: str) -> Path:
     """Build the models like nix/models.nix does; returns the finished folder."""
-    if not shutil.which("cc"):
-        fail("compiling needs a C compiler on PATH as `cc` "
-             "(Linux: install gcc or clang; macOS: xcode-select --install)")
+    # The linker openvaf-r calls: clang on macOS, ld on Linux.
+    if platform.system() == "Darwin":
+        if subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
+            fail("compiling needs the Xcode command-line tools (xcode-select --install)")
+    elif not shutil.which("ld"):
+        fail("compiling needs the linker `ld` on PATH (install binutils)")
     asap7 = fetch_files(pins, "asap7")
     bsimcmg = fetch_files(pins, "bsimcmg")
     binary, libdir = openvaf(pins, key)

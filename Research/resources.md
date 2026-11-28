@@ -233,7 +233,7 @@ Target users already have Xschem and ngspice installed and use their own workflo
   - **The Linux archive is not self-contained** (found during implementation; an earlier version of this note said otherwise). Its `lib/libLLVM.so.21.1` is only a link to `../../x86_64-linux-gnu/libLLVM.so.21.1`, so the binary runs only where LLVM 21 is installed in that location, as Ubuntu's `libllvm21` package does. The macOS archives do bundle `libLLVM.dylib`, plus `libz3` and `libzstd`.
   - OpenVAF's own download site (fides.fe.uni-lj.si) also offers Linux builds under different version labels (e.g. `20260616-…`, `llvm18-osdi_0.4-…`). Whether they are self-contained was not checked.
   - **An OSDI file built by OpenVAF has no shared-library dependencies at all** (no `NEEDED` entries, not even libc). A prebuilt `bsimcmg.osdi` therefore runs on any Linux of its architecture with a suitable ngspice.
-  - Like the nixpkgs build, it links with the system C compiler.
+  - It links with the system linker: `ld` on Linux, `clang` on macOS (§13; an earlier version of this note said "the system C compiler").
   - This allows a build route without Nix: download the pinned release (checksum-verified), fetch the pinned ASAP7 cards and BSIM-CMG source, and run the same `asap7_models.py` conversion and `--target_cpu generic` compile. The requirements are Python 3, a C compiler and network access once.
   - Whether its output matches the Nix build was not tested during research.
 - **Prebuilt model downloads** (OSDI, cards, `asap7.lib`) would need no compiler at all. But they need a publishing process and one build per platform (x86-64 Linux, ARM Linux, two macOS variants). That fits naturally after continuous integration (ENV-4).
@@ -242,7 +242,7 @@ Target users already have Xschem and ngspice installed and use their own workflo
 ### Outcome (implemented 2026-11-27)
 
 - **Linux without Nix: prebuilt models.** OSNAP7 publishes the Nix-built models (OSDI, cards, licenses; about 230 KB) as a GitHub release asset, made reproducibly by `models/package.py`. `models/build.py` installs that package after checking its SHA-256, and refuses it if the inputs recorded inside no longer match `models/sources.json`. This needs no compiler, no LLVM and no Nix.
-- **macOS without Nix:** `build.py` compiles with OpenVAF's official release, which bundles LLVM. To be tested under ENV-3.
+- **macOS without Nix:** `build.py` compiles with OpenVAF's official release, which bundles LLVM. Tested under ENV-3: the release needs its libraries re-signed first (§13).
 - **One pin file.** `models/sources.json` pins the 14 source files by SHA-256 at fixed commits, fetched from raw.githubusercontent.com rather than as repository archives, whose checksums GitHub does not guarantee. Both `nix/models.nix` and `build.py` use these same files.
 - **`xschemrc` appends** to `XSCHEM_LIBRARY_PATH` instead of resetting it. Xschem sets its default path before reading any user `xschemrc`, so the defaults and the user's own entries survive.
 - **`env.sh` works in bash and zsh**, and uses whichever model route is present.
@@ -266,3 +266,84 @@ Practical points:
 - **Per-file headers are optional.** A root `LICENSE` and a statement in the README are common practice and enough for a small repository.
 - **No NOTICE file.** Under Section 4(d), a NOTICE file binds everyone who redistributes the work, so it is only worth adding when there are attributions that must travel with copies. The README credits already serve that purpose.
 - **Editing `models/asap7_models.py` invalidates published prebuilt packages.** `build.py` compares a package's recorded inputs, which include the converter's SHA-256, with the current files. A license header there would make `build.py` refuse the existing release until a new package is published.
+
+
+## 13. macOS (ENV-3)
+
+Tested 2026-11-28 on Apple Silicon (M1, macOS 15.8) with ngspice 47 (Homebrew), Xschem 3.4.6 (MacPorts, Tk built for X11), Apple clang 17, Python 3.9.6 (shipped with the Xcode command-line tools), Nix 2.36 and Docker Desktop 4.99. Intel Macs were not tested.
+
+### Two different setups
+
+- **The template on macOS is Linux in a container.** On macOS, TinyTapeout_Flows uses Homebrew only to install XQuartz and Docker Desktop. It builds an image from `nixos/nix` as linux/amd64, with the template's whole environment baked in (about 15 GB). It runs that image with `--rm`, mounting the project folder at `/workspace` plus `~/.cache/nix` and `~/.volare`. On Apple Silicon this runs under Rosetta emulation.
+  - OSNAP7 must sit inside the project folder, or the container cannot see it.
+  - The image keeps the template's environment, but anything added while the container runs is lost on exit. The Nix route would therefore download OpenVAF and LLVM again on every start. `models/build.py` installs the prebuilt Linux package into the mounted folder, where it persists.
+- **Native macOS** means standalone use with the user's own ngspice and Xschem.
+
+### Native macOS: tools and shell
+
+- **ngspice:** ngspice 47 enables OSDI unless it is configured with `--disable-osdi`, and Homebrew's formula does not disable it. Homebrew's ngspice 47 loads the models.
+- **Xschem:** Homebrew has no Xschem, and its Tcl/Tk is built for Aqua without X11, which Xschem cannot use. nixpkgs marks Xschem as broken on Darwin. MacPorts' `xschem` (it requires `tk +x11` and `cairo +x11`) works, and Xschem's own documentation describes a source build against XQuartz.
+- **Headless netlisting** (`xschem -n -s -q -x -r`) needs no X server. With `-x`, Xschem starts plain Tcl instead of Tk. It works with `DISPLAY` unset and XQuartz not running.
+- **bash 3.2:** `/bin/bash` on macOS is 3.2.57, which has no associative arrays. Under `set -u`, `declare -A X=([key]=…)` aborts the script with `key: unbound variable`. Everything else a POSIX-style test script typically needs works with the BSD tools:
+  - `awk` (version 20200816) compares `-v` values numerically;
+  - `sed` with basic regular expressions;
+  - `env -u`;
+  - `readlink -f` (macOS 12.3 and newer);
+  - git 2.39;
+  - GNU make 3.81, which is enough for the template's `update-pdk` target.
+- **zsh and bash:** `env.sh` works under zsh 5.9 and under `/bin/bash` 3.2.
+- **File system:** APFS is case-insensitive by default. No two file names in OSNAP7 differ only by case.
+- **Paths with spaces:** iCloud Drive's folder (`~/Library/Mobile Documents/…`) contains one. OSNAP7 refuses such paths (§11).
+
+### OpenVAF-Reloaded's macOS release
+
+- **The Apple Silicon archive (v24.0.1mob) does not run as published.** Its bundled `libLLVM.dylib`, `libz3.4.16.dylib` and `libzstd.1.dylib` fail `codesign --verify` with "code or signature have been modified". Their install names were evidently rewritten after signing. Apple Silicon kills any process that loads such code (SIGKILL, exit status 137), so even `openvaf-r --version` dies without a message. The `openvaf-r` binary itself is validly signed (ad hoc).
+- **Re-signing the libraries ad hoc fixes it:** `codesign --force --sign - lib/*.dylib`. `codesign` is part of macOS. This was not reported upstream as of 2026-11-28; the only macOS issue there is the one that added macOS support. The Intel archive was not checked.
+- **Library lookup:** the binary finds its libraries through `@executable_path/../lib`, so `DYLD_LIBRARY_PATH` is not needed. A leftover rpath points to a Homebrew LLVM 22 install that does not have to exist.
+- **Linking:** `openvaf-r` links with `clang -dynamiclib` on macOS. On Linux it calls `ld` directly. Both come from its source (`openvaf/linker`).
+- **Downloads:** files fetched with Python's `urllib` get no `com.apple.quarantine` attribute, so Gatekeeper does not get involved.
+- **Result:** BSIM-CMG compiles in 1.3 s. The `.osdi` is an arm64 Mach-O library, signed ad hoc by the linker, and depends only on `/usr/lib/libSystem.B.dylib`.
+
+### Nix on macOS
+
+- The pinned nixpkgs revision has OpenVAF prebuilt for aarch64-darwin on cache.nixos.org. The first build downloads 294 MiB (1.3 GiB unpacked) and builds only the model derivation locally, in about 2¼ minutes in total.
+- The Nix-built `.osdi` also depends only on `libSystem`, so it can be packed as a prebuilt macOS package. The converted cards are byte-identical to the `build.py` route's.
+- **Reproducibility:** `nix-build --check` reports the model build as not deterministic on macOS, but the check itself causes the difference.
+  - A Mach-O library records its own path as its install name, and the linker derives the library's UUID from the contents, which include that name.
+  - A check build runs under a temporary output path that Nix rewrites afterwards. Only the UUID (16 bytes) and the ad-hoc signature covering it differ.
+  - A real rebuild at the same store path is bit-identical, and so is a package made from it.
+
+### Results on Apple Silicon
+
+| Route | Checks passed | Notes |
+|---|---|---|
+| `build.py`, compiling with the re-signed OpenVAF release | 57/57 | The AVX-512 check applies to x86-64 only. The test script needed a replacement for its associative array. |
+| `build.py`, prebuilt Apple Silicon package (packed from the Nix build) | 57/57 | No compiler needed |
+| Nix | 57/57 | Same values as the `build.py` route |
+| Template container, `build.py` with the prebuilt Linux package | 58/58 | Once the test ignores the Fontconfig message below. Before that, 50/58: 8 false failures, with every netlist simulating and matching its deck. |
+
+The values match the x86-64 Linux references to within 0.01%. For example, TT saturation current n_slvt is 49.123 µA/fin (reference 49.12), the inverter's tphl is 7.290 ps and the TT ring oscillator runs at 34.22 GHz.
+
+### One model folder per platform and location
+
+- A model folder installed by `build.py` inside the container holds a Linux `.osdi`, and its `asap7.lib` uses `/workspace` paths. It sits in the same project folder that native macOS sees. `env.sh` only checks that `asap7.lib` exists, so on the Mac it reports ASAP7 as enabled, and ngspice then fails with `Could not find include file /workspace/…`. Moving a clone has the same effect.
+- Both routes record the platform in `build-info.txt`, and `asap7.lib` holds the absolute OSDI path. A check can compare both with the current machine and location.
+- Nix links repair themselves: a link to a store path that does not exist on this machine dangles, and `env.sh` rebuilds.
+
+### Template issues on macOS (main @ 77aa98a)
+
+- **The macOS shell does not start.** The container runs `nix-shell` with no argument. Mounting the project at `/workspace` hides the `shell.nix` that was copied into the image, and the template keeps its own in `.flows/env/`. `nix-shell` therefore exits with "no 'shell.nix' or 'default.nix' file found". `nix-shell .flows/env/shell.nix`, as the Linux route runs it, works.
+- **The container has no fontconfig configuration.** Xschem prints `Fontconfig error: Cannot load default config file` on every start. Netlisting is unaffected, but a test that treats any "error" line as a failure reports false failures.
+- **First-time setup cannot run.** The macOS script builds the image before the steps that install and start Docker, and it stops at the first error (`set -e`). On a Mac without Docker, or with Docker Desktop not running, it never reaches those steps. This was found by reading the script.
+- **The GUI needs an XQuartz setting.** The container shows the GUI on XQuartz over TCP (`DISPLAY=<ip>:0`). That needs XQuartz's "Allow connections from network clients" setting (`nolisten_tcp`), which is off by default. The GUI was not tested.
+- **nixpkgs is fetched by branch name** (`nixos-25.11`), and so is EDA-Packaged's flake. The image holds the environment of the day it was built, and Docker's cache does not rebuild that layer when the branch moves. A container started after the branch moves would download the changed packages again, and lose them on exit. This follows from the setup and was not observed.
+- **Smaller points:**
+  - The macOS script ignores the analog/digital/mixed argument.
+  - It runs `docker build` on every start (about a second when cached).
+  - The template's Docker script for Linux points to `/nix-env/shell.nix`, which the image does not contain. Nothing calls that script.
+  - The Dockerfile sets `NIX_CONFIG` twice, so the second value replaces the first (`sandbox = false`). This is harmless, because the base image's `nix.conf` already disables the sandbox.
+- **Fixes, tested on Apple Silicon (2026-11-28; in the template's main branch since a70e406):**
+  - **The macOS script runs `nix-shell .flows/env/shell.nix` with the type argument,** as the Linux route does. The template's own `./env.sh` then starts the container shell, in about 45 s with a built image. A type argument reaches it: `analog` gives an analog-only shell.
+  - **The image is built after the setup steps.** With Docker absent, setup now reaches its Docker installation step.
+  - **A fontconfig file generated from the shell's own fonts** (`makeFontsConf`), used only where `/etc/fonts/fonts.conf` is missing. Xschem's message disappears, and fontconfig finds the shell's fonts.
+  - **Image rebuilds:** any change to the template's `.nix` files rebuilds the macOS image from scratch on its next start. The environment is built in a single image layer after those files are copied in, so that layer cannot be reused.

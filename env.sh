@@ -10,7 +10,8 @@
 # template shell switches back to sky130.
 #
 # The models (pdk/asap7/libs.tech/ngspice) come from one of two places:
-#   models/build.py  if it has installed them (no Nix needed), they are used as they are;
+#   models/build.py  if it has installed them (no Nix needed), they are used as they are,
+#                    after checking they were installed for this platform and location;
 #   Nix              otherwise nix/models.nix builds them: about a minute the first time,
 #                    then a quick check that also picks up changes to the pinned inputs.
 
@@ -46,12 +47,32 @@ esac
 
 if [ "$_osnap7_ok" = 1 ]; then
   if [ -d "$_osnap7_models" ] && [ ! -L "$_osnap7_models" ]; then
-    # Installed by models/build.py: used as it is (run build.py again to update).
-    if [ -f "$_osnap7_models/asap7.lib" ]; then
-      _osnap7_route="models/build.py"
-    else
+    # Installed by models/build.py: used as it is (run build.py again to update), if it was
+    # installed for this platform and this location. Otherwise ngspice would fail later with
+    # a confusing message, e.g. for a folder installed in the template's Linux container on
+    # a Mac (the container sees the same folder), or in a clone that has since moved.
+    _osnap7_built="$(sed -n 's/^Platform: *//p' "$_osnap7_models/build-info.txt" 2>/dev/null | head -n 1)"
+    case "$(uname -s)-$(uname -m)" in
+      Linux-x86_64)  _osnap7_here="linux-x86_64" ;;
+      Darwin-arm64)  _osnap7_here="macos-aarch64" ;;
+      Darwin-x86_64) _osnap7_here="macos-x86_64" ;;
+      *)             _osnap7_here="" ;;  # build.py has no models for it: nothing to compare
+    esac
+    _osnap7_osdi="$(sed -n 's/^pre_osdi //p' "$_osnap7_models/asap7.lib" 2>/dev/null | head -n 1)"
+    if [ ! -f "$_osnap7_models/asap7.lib" ] || [ ! -f "$_osnap7_models/bsimcmg.osdi" ]; then
       echo "OSNAP7: $_osnap7_models is incomplete; run: python3 $_osnap7_dir/models/build.py" >&2
       _osnap7_ok=0
+    elif [ -n "$_osnap7_here" ] && [ -n "$_osnap7_built" ] && [ "$_osnap7_built" != "$_osnap7_here" ]; then
+      echo "OSNAP7: the models in $_osnap7_models were installed for $_osnap7_built, not for this machine ($_osnap7_here)." >&2
+      echo "  To reinstall them for this machine, run: python3 $_osnap7_dir/models/build.py" >&2
+      echo "  To use OSNAP7 on both (e.g. natively and in the template's container), use one clone for each." >&2
+      _osnap7_ok=0
+    elif [ ! "$_osnap7_osdi" -ef "$_osnap7_models/bsimcmg.osdi" ]; then
+      echo "OSNAP7: the models were installed for another location: asap7.lib loads ${_osnap7_osdi:-no OSDI file}" >&2
+      echo "  asap7.lib holds absolute paths; run: python3 $_osnap7_dir/models/build.py" >&2
+      _osnap7_ok=0
+    else
+      _osnap7_route="models/build.py"
     fi
   elif command -v nix-build >/dev/null 2>&1; then
     # Ask Nix every time: quick when nothing changed, and it rebuilds after the pinned
@@ -91,6 +112,6 @@ if [ "$_osnap7_ok" = 1 ]; then
   fi
 fi
 
-unset _osnap7_self _osnap7_dir _osnap7_models _osnap7_route _osnap7_ngv
+unset _osnap7_self _osnap7_dir _osnap7_models _osnap7_route _osnap7_ngv _osnap7_built _osnap7_here _osnap7_osdi
 # The status of `source env.sh`: success only if ASAP7 was enabled.
 if [ "$_osnap7_ok" = 1 ]; then unset _osnap7_ok; true; else unset _osnap7_ok; false; fi
