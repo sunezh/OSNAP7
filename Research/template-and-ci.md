@@ -220,7 +220,7 @@ The busy-core case reproduces CI's slowdown. All runs give the same delays, to e
   - `OMP_NUM_THREADS=1`, because ngspice sets the thread count itself from `num_threads`, after the environment is read. `KMP_BLOCKTIME=0` doesn't help either.
   - `OMP_WAIT_POLICY=passive` only roughly halves the time.
   - `ngspice -D num_threads=1` has no effect, because `spinit` runs afterwards and sets 8.
-- **What helps:** `set num_threads=1` in a `.spiceinit` file. ngspice reads one such file after `spinit`. It takes the first it finds in `$SPICE_USERINIT_DIR`, then the current directory, then the home directory. ngspice 45 and 47 both honour `SPICE_USERINIT_DIR`. With it, `verify.sh --no-xschem` on the M1 drops from 4 s to under 1 s.
+- **What helps:** `set num_threads=1` in a `.spiceinit` file. ngspice reads one such file after `spinit`. It takes the first it finds in `$SPICE_USERINIT_DIR`, then the current directory, then the home directory. ngspice 45 and 47 both honour `SPICE_USERINIT_DIR`. With it, `verify.sh --no-xschem` on the M1 drops from 4 s to under 1 s. On CI, the macOS Nix job dropped from 7 min 54 s to 1 min 34 s, and its verify step from 6 min 44 s to 10 s. The whole run dropped from about 9 min to 2½ min.
 - **Large circuits:** whether more threads speed up ASAP7 circuits with many devices was not measured.
 
 ## 9. Open points carried into the plans
