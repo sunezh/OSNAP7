@@ -5,7 +5,9 @@
 # Xschem 3.4.7 and ngspice 45, the versions scripts/verify.sh's reference values were
 # measured with. CI puts this on PATH, and it works the same way locally. nixpkgs marks
 # Xschem as broken on macOS, so there it has ngspice only: run `scripts/verify.sh
-# --no-xschem`, or use an Xschem from elsewhere (see the README).
+# --no-xschem`, or use an Xschem from elsewhere (see the README). On CI's macOS runners this
+# ngspice is about 100 times slower in transient analyses than Homebrew's, for unknown
+# reasons (not OpenMP's threads: OMP_NUM_THREADS=1 changed nothing).
 #
 # Also Python, for models/package.py: an archive's bytes (and so its SHA-256) depend on the
 # Python and zlib that compress it, so CI packs every release with this pinned one.

@@ -182,7 +182,7 @@ Options:
 - `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM, 16 on x86-64), for machines without Xschem.
 - `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
-- `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS).
+- `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS). On CI's macOS runners, this ngspice takes about 100 s for each transient deck that Homebrew's ngspice runs in under a second, with the same results. The cause is still unknown, so on a Mac prefer Homebrew's ngspice for your own simulations.
 
 **Continuous integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the script on every push and pull request, and weekly, on clean GitHub machines:
 
