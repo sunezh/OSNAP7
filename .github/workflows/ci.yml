@@ -1,0 +1,204 @@
+# OSNAP7 continuous integration.
+#
+# On every push, pull request, weekly and on request, scripts/verify.sh runs on clean
+# machines:
+#   nix       Linux x86-64, ARM Linux and Apple Silicon. The models are built with Nix, and
+#             the tools come from the pinned nixpkgs (nix/shell.nix). Then each platform's
+#             release package is built and compared with the one models/sources.json pins.
+#   no-nix    Ubuntu's own ngspice and Xschem, and Homebrew's ngspice on Apple Silicon.
+#             The models come from models/build.py: prebuilt, or compiled on macOS.
+#   packages  the "assets" block for models/sources.json, in the run's summary.
+# On a tag v*, the packages must match models/sources.json exactly. CI then creates a draft
+# release for a maintainer to publish (see the README, "To update an input").
+#
+# macOS runs check the models and decks only (verify.sh --no-xschem): nixpkgs marks Xschem
+# as broken on macOS, and MacPorts has no prebuilt Xschem.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  schedule:
+    - cron: '23 5 * * 1' # Mondays: picks up changes to the template's main branch and to pinned downloads
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  nix:
+    name: Nix (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            verify: ''
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            verify: ''
+          - platform: macos-aarch64
+            runner: macos-26
+            verify: --no-xschem
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build the models with Nix and run verify.sh
+        run: nix-shell nix/shell.nix --run 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
+      - name: Build the release package and compare it with models/sources.json
+        run: |
+          if ! python3 -B models/package.py --out dist --check; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then exit 1; fi
+            echo "::warning title=Prebuilt package ${{ matrix.platform }}::differs from the package models/sources.json pins, or none is pinned yet. A new release is needed; the packages job's summary has the assets block."
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-logs-nix-${{ matrix.platform }}
+          path: build/verify/
+          if-no-files-found: ignore
+
+  no-nix:
+    name: No Nix (${{ matrix.platform }}, ${{ matrix.route }})
+    # On a tag the package isn't published yet: the nix jobs cover it there.
+    if: github.ref_type != 'tag'
+    needs: nix
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-26.04 # ngspice 45.2 and Xschem 3.4.4 (24.04's ngspice 42 is too old)
+            route: prebuilt
+            verify: ''
+          - platform: macos-aarch64
+            runner: macos-26
+            route: prebuilt
+            verify: --no-xschem
+          - platform: macos-aarch64
+            runner: macos-26
+            route: compile
+            verify: --no-xschem
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the system's ngspice (and Xschem on Linux)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends ngspice xschem
+          else
+            brew install ngspice
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-${{ matrix.platform }}
+          path: dist
+      - name: Install the models with models/build.py (${{ matrix.route }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUTE: ${{ matrix.route }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [ "$ROUTE" = compile ]; then
+            python3 models/build.py --compile
+            exit 0
+          fi
+          # As a user would: download the package of the release models/sources.json pins.
+          # Between pinning a new release and publishing it, use this run's own package.
+          tag="$(python3 -c 'import json; print(json.load(open("models/sources.json"))["prebuilt"]["tag"])')"
+          if [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            python3 models/build.py
+          else
+            echo "::notice title=Release $tag is not published yet::installing this run's $PLATFORM package instead"
+            python3 models/build.py --package "dist/osnap7-asap7-models-$PLATFORM.tar.gz"
+          fi
+      - name: Run verify.sh
+        run: bash -c 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-logs-no-nix-${{ matrix.platform }}-${{ matrix.route }}
+          path: build/verify/
+          if-no-files-found: ignore
+
+  packages:
+    name: Release packages
+    needs: nix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Write the assets block for models/sources.json
+        run: |
+          python3 -B models/package.py --assets dist
+          {
+            echo '### Prebuilt packages built by this run'
+            echo
+            echo 'For a release, replace `"assets"` under `"prebuilt"` in `models/sources.json` with this block, set `"tag"`, commit, then push the tag.'
+            echo
+            echo '```json'
+            python3 -B models/package.py --assets dist
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check every package against models/sources.json
+        if: github.ref_type == 'tag'
+        run: python3 -B models/package.py --assets dist --tag "$GITHUB_REF_NAME"
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Create a draft release with every package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd dist
+          sha256sum osnap7-asap7-models-*.tar.gz > SHA256SUMS
+          {
+            echo "Prebuilt ASAP7 models for \`models/build.py\`, one package per platform:"
+            echo
+            for f in osnap7-asap7-models-*.tar.gz; do
+              p="${f#osnap7-asap7-models-}"
+              echo "- \`${p%.tar.gz}\`"
+            done
+            echo
+            echo "Built and verified by [CI]($RUN_URL); every package matches \`models/sources.json\` at this tag."
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "OSNAP7 $GITHUB_REF_NAME" --notes-file notes.md --generate-notes \
+            osnap7-asap7-models-*.tar.gz SHA256SUMS

@@ -2,7 +2,7 @@
 # OSNAP7 headless verification.
 #
 #   source /path/to/OSNAP7/env.sh        (models ready; xschem and ngspice on PATH)
-#   /path/to/OSNAP7/scripts/verify.sh [--no-template] [--render]
+#   /path/to/OSNAP7/scripts/verify.sh [--no-template] [--no-xschem] [--render]
 #
 # Checks
 #   1. Models: asap7.lib and bsimcmg.osdi exist (Nix build or models/build.py), env.sh
@@ -19,6 +19,8 @@
 #   5. Each Xschem netlist (template and standalone) simulates and matches its
 #      hand-written deck: symbols, corner block and netlisting are right.
 #   6. Ring oscillator: ff faster than tt faster than ss, for the decks and the netlists.
+#   --no-xschem: checks 1, 2 and 6 for the decks only, with ngspice alone (for machines
+#   without Xschem, such as CI's macOS runners).
 #   --render: SVG of every testbench and symbol in build/verify/img (plus PNG when
 #   inkscape is available) for a visual check.
 #
@@ -32,14 +34,18 @@ TT_FLOWS="${TT_FLOWS:-}"
 XSCHEM="${XSCHEM:-xschem}"
 NGSPICE="${NGSPICE:-ngspice}"
 INKSCAPE="${INKSCAPE:-inkscape}"
-RENDER=0 TEMPLATE=1
+RENDER=0 TEMPLATE=1 WITH_XSCHEM=1
 for arg in "$@"; do
   case "$arg" in
     --render) RENDER=1 ;;
     --no-template) TEMPLATE=0 ;;
-    *) echo "usage: $0 [--no-template] [--render]" >&2; exit 2 ;;
+    --no-xschem) WITH_XSCHEM=0 TEMPLATE=0 ;;
+    *) echo "usage: $0 [--no-template] [--no-xschem] [--render]" >&2; exit 2 ;;
   esac
 done
+if [ $RENDER -eq 1 ] && [ $WITH_XSCHEM -eq 0 ]; then
+  echo "error: --render needs Xschem, so it cannot be combined with --no-xschem" >&2; exit 2
+fi
 
 # Test this checkout, whatever the calling shell had selected.
 export PDK_ROOT="$OSNAP7/pdk" PDK=asap7
@@ -98,15 +104,20 @@ netlist_ok() { # NETLIST LOG LABEL
 }
 
 echo "OSNAP7 verification ($OSNAP7)"
-for tool in "$XSCHEM" "$NGSPICE"; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool not found on PATH" >&2; exit 2; }
-done
+need() { command -v "$1" >/dev/null 2>&1 || { echo "error: $1 not found on PATH" >&2; exit 2; }; }
+[ $WITH_XSCHEM -eq 0 ] || need "$XSCHEM"
+need "$NGSPICE"
 NGV="$("$NGSPICE" -v 2>/dev/null | sed -n 's/.*ngspice-\([0-9][0-9]*\).*/\1/p' | head -n 1)"
 if [ -z "$NGV" ] || [ "$NGV" -lt 44 ]; then
   echo "error: $NGSPICE is ngspice-${NGV:-unknown}; the ASAP7 models (OSDI 0.4) need ngspice 44 or newer" >&2
   exit 2
 fi
-echo "tools: $("$XSCHEM" -v 2>&1 | head -n 1), ngspice-$NGV"
+if [ $WITH_XSCHEM -eq 1 ]; then
+  # The version line; Xschem's very first run prints a line about creating ~/.xschem first.
+  echo "tools: $("$XSCHEM" -v 2>&1 | grep -m 1 -i '^xschem v' || "$XSCHEM" -v 2>&1 | head -n 1), ngspice-$NGV"
+else
+  echo "tools: ngspice-$NGV (no Xschem: --no-xschem)"
+fi
 
 echo "1. Models"
 if [ ! -f "$ASAP7_MODELS/asap7.lib" ] || [ ! -f "$ASAP7_MODELS/bsimcmg.osdi" ]; then
@@ -180,33 +191,43 @@ if [ $TEMPLATE -eq 1 ]; then
     bad "template: no '.lib \"…/asap7.lib\" tt' line in test_inv.spice"
   fi
   SETS="template"
+elif [ $WITH_XSCHEM -eq 0 ]; then
+  echo "3. Template integration: skipped (--no-xschem)"
 else
   echo "3. Template integration: skipped (--no-template)"
 fi
 
-echo "4. Standalone Xschem (your own xschemrc sources OSNAP7's; no PDK variables)"
 SA="$OUT/standalone"
-mkdir -p "$SA/home/.xschem" "$SA/run" "$SA/my_symbols" "$OUT/netlist-standalone"
-cat > "$SA/home/.xschem/xschemrc" <<EOF
+standalone_xschem() { ( cd "$SA/run" && env -u PDK -u PDK_ROOT -u ASAP7_MODELS HOME="$SA/home" "$XSCHEM" "$@" ); }
+if [ $WITH_XSCHEM -eq 1 ]; then
+  echo "4. Standalone Xschem (your own xschemrc sources OSNAP7's; no PDK variables)"
+  mkdir -p "$SA/home/.xschem" "$SA/run" "$SA/my_symbols" "$OUT/netlist-standalone"
+  cat > "$SA/home/.xschem/xschemrc" <<EOF
 # A user's own setting, made before OSNAP7's file is sourced: it must survive.
 append XSCHEM_LIBRARY_PATH :$SA/my_symbols
 source $XSCHEM_DIR/xschemrc
 puts stderr "OSNAP7-LIBRARY-PATH: \$XSCHEM_LIBRARY_PATH"
 EOF
-standalone_xschem() { ( cd "$SA/run" && env -u PDK -u PDK_ROOT -u ASAP7_MODELS HOME="$SA/home" "$XSCHEM" "$@" ); }
-for tb in $TBS; do
-  standalone_xschem -n -s -q -x -r -o "$OUT/netlist-standalone" "$TESTS/$tb.sch" > "$OUT/log/xschem_standalone_$tb" 2>&1
-  netlist_ok "$OUT/netlist-standalone/$tb.spice" "$OUT/log/xschem_standalone_$tb" "standalone: netlisted $tb.sch"
-done
-libpath="$(grep -m 1 '^OSNAP7-LIBRARY-PATH:' "$OUT/log/xschem_standalone_test_inv")"
-if [[ "$libpath" == *":$SA/my_symbols:"* && "$libpath" == *"xschem_library/devices"* && "$libpath" == *":$XSCHEM_DIR"* ]]; then
-  ok "standalone: Xschem's default path and the user's own entry are kept, OSNAP7's directory is added"
+  for tb in $TBS; do
+    standalone_xschem -n -s -q -x -r -o "$OUT/netlist-standalone" "$TESTS/$tb.sch" > "$OUT/log/xschem_standalone_$tb" 2>&1
+    netlist_ok "$OUT/netlist-standalone/$tb.spice" "$OUT/log/xschem_standalone_$tb" "standalone: netlisted $tb.sch"
+  done
+  libpath="$(grep -m 1 '^OSNAP7-LIBRARY-PATH:' "$OUT/log/xschem_standalone_test_inv")"
+  if [[ "$libpath" == *":$SA/my_symbols:"* && "$libpath" == *"xschem_library/devices"* && "$libpath" == *":$XSCHEM_DIR"* ]]; then
+    ok "standalone: Xschem's default path and the user's own entry are kept, OSNAP7's directory is added"
+  else
+    bad "standalone: library path lost entries: ${libpath:-no path printed}"
+  fi
+  SETS="$SETS standalone"
 else
-  bad "standalone: library path lost entries: ${libpath:-no path printed}"
+  echo "4. Standalone Xschem: skipped (--no-xschem)"
 fi
-SETS="$SETS standalone"
 
-echo "5. Xschem netlists against the hand-written decks"
+if [ $WITH_XSCHEM -eq 1 ]; then
+  echo "5. Xschem netlists against the hand-written decks"
+else
+  echo "5. Xschem netlists against the hand-written decks: skipped (--no-xschem)"
+fi
 for set in $SETS; do
   dir="$OUT/netlist-$set"
   sim "$dir" "$dir/test_nmos.spice" "$OUT/log/${set}_nmos"

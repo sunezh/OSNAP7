@@ -8,8 +8,8 @@ Needs Python 3.8+ and network access on the first run. Every download is checked
 the SHA-256 pinned in models/sources.json.
 
 Linux x86-64,  installs prebuilt models: the output of nix/models.nix, published as an
-Apple Silicon  OSNAP7 GitHub release asset (models/package.py makes it). No compiler
-               needed.
+ARM Linux,     OSNAP7 GitHub release asset (models/package.py makes it; CI builds them).
+Apple Silicon  No compiler needed. ARM Linux has no other route without Nix.
 Intel Mac      compiles the models like nix/models.nix, with the official OpenVAF-Reloaded
                release binary (it bundles LLVM) and the same conversion script. Needs the
                Xcode command-line tools (xcode-select --install). Untested.
@@ -59,6 +59,8 @@ def platform_key() -> str:
     system, machine = platform.system(), platform.machine().lower()
     if system == "Linux" and machine in ("x86_64", "amd64"):
         return "linux-x86_64"
+    if system == "Linux" and machine in ("aarch64", "arm64"):
+        return "linux-aarch64"  # prebuilt only: OpenVAF-Reloaded has no ARM Linux release
     if system == "Darwin" and machine in ("arm64", "aarch64"):
         return "macos-aarch64"
     if system == "Darwin" and machine == "x86_64":
@@ -292,6 +294,10 @@ def main() -> None:
     if args.package and (args.compile or not has_prebuilt):
         fail(f"--package needs a prebuilt asset for {key} in models/sources.json, without --compile")
     compile_ = args.compile or not has_prebuilt
+    if compile_ and key not in pins["openvaf"]["releases"]:
+        fail(f"no prebuilt models for {key} in models/sources.json, and OpenVAF-Reloaded "
+             "publishes no release to compile them with; use the Nix route instead "
+             "(install Nix, then source env.sh)")
 
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)

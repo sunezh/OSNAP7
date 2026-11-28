@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Package the ASAP7 models for an OSNAP7 GitHub release (maintainers only).
 
-    python3 models/package.py [--models DIR] [--out DIR]
+    python3 models/package.py [--models DIR] [--out DIR] [--check]
+    python3 models/package.py --assets DIR [--tag TAG]
 
 Packs bsimcmg.osdi, cards/ and licenses/ from a finished model build (default: the Nix
 build that env.sh links at pdk/asap7/libs.tech/ngspice) into
@@ -12,8 +13,16 @@ built from (inputs.json); models/build.py refuses a package whose inputs no long
 models/sources.json. asap7.lib is left out: build.py writes it for the folder where the
 models get installed.
 
-Afterwards: upload the archive as an asset of a GitHub release, then put the release tag
-and the printed SHA-256 into models/sources.json under "prebuilt".
+--check        afterwards, compare the archive with the package models/sources.json pins
+               for this platform; exit status 1 if it differs or none is pinned.
+--assets DIR   (no packing) print the "assets" block of models/sources.json for the
+               archives in DIR, as CI does after building every platform.
+--tag TAG      with --assets: also require that sources.json pins exactly these archives
+               under this release tag, as CI does before drafting a release.
+
+Releases (CI does the building; see .github/workflows/ci.yml): copy the "assets" block
+from a CI run into models/sources.json, set "tag", commit, then push the tag. CI rebuilds
+every package, checks it with --assets --tag and drafts the release for publishing.
 """
 import argparse
 import gzip
@@ -33,12 +42,56 @@ import build  # noqa: E402  (platform names, pinned inputs)
 TOP = "osnap7-asap7-models"
 
 
+def load_pins() -> dict:
+    return json.loads((HERE / "sources.json").read_text())
+
+
+def assets(directory: Path, tag) -> None:
+    """Print the sources.json "assets" block for the archives in directory; with a tag,
+    exit 1 unless sources.json pins exactly these archives under that tag."""
+    archives = sorted(directory.glob(f"{TOP}-*.tar.gz"))
+    if not archives:
+        build.fail(f"no {TOP}-<platform>.tar.gz archives in {directory}")
+    block = {a.name[len(TOP) + 1:-len(".tar.gz")]: {"file": a.name, "sha256": build.sha256(a)}
+             for a in archives}
+    print('"assets": ' + json.dumps(block, indent=2))
+    if tag is None:
+        return
+    prebuilt = load_pins()["prebuilt"]
+    problems = []
+    if prebuilt["tag"] != tag:
+        problems.append(f'models/sources.json pins "tag": "{prebuilt["tag"]}", not {tag}')
+    for key in sorted(set(block) | set(prebuilt["assets"])):
+        pinned, built = prebuilt["assets"].get(key), block.get(key)
+        if built is None:
+            problems.append(f"{key}: pinned in models/sources.json, but no archive was built")
+        elif pinned is None:
+            problems.append(f"{key}: built, but not pinned in models/sources.json")
+        elif pinned != built:
+            problems.append(f"{key}: built {built['sha256']}, but models/sources.json pins "
+                            f"{pinned['sha256']} ({pinned['file']})")
+    if problems:
+        build.fail(f"the archives do not match models/sources.json for release {tag}:\n  "
+                   + "\n  ".join(problems))
+    print(f"All {len(block)} archives match models/sources.json for release {tag}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Package the ASAP7 models for a release.")
     parser.add_argument("--models", type=Path, default=build.DEFAULT_OUT,
                         help="finished model build (default: the env.sh model folder)")
     parser.add_argument("--out", type=Path, default=build.ROOT / "build/release")
+    parser.add_argument("--check", action="store_true",
+                        help="compare the archive with the package sources.json pins")
+    parser.add_argument("--assets", type=Path, metavar="DIR",
+                        help="print the sources.json assets block for the archives in DIR")
+    parser.add_argument("--tag", help="with --assets: require that sources.json pins them as TAG")
     args = parser.parse_args()
+    if args.tag and not args.assets:
+        build.fail("--tag needs --assets DIR")
+    if args.assets:
+        assets(args.assets, args.tag)
+        return
     models = args.models.resolve()
     for required in ("bsimcmg.osdi", "cards/7nm_TT.pm", "cards/7nm_FF.pm", "cards/7nm_SS.pm",
                      "licenses/ASAP7-LICENSE", "licenses/BSIM-CMG-LICENSE.txt",
@@ -91,10 +144,18 @@ def main() -> None:
     archive.write_bytes(raw.getvalue())
 
     digest = hashlib.sha256(raw.getvalue()).hexdigest()
-    print(f"{archive}\n  size   {len(raw.getvalue())} bytes\n  sha256 {digest}\n"
-          f"Next: upload it as an asset of a GitHub release, then set models/sources.json\n"
-          f'  "prebuilt": tag = <the release tag>, assets.{key} = '
-          f'{{"file": "{archive.name}", "sha256": "{digest}"}}')
+    print(f"{archive}\n  size   {len(raw.getvalue())} bytes\n  sha256 {digest}")
+    pinned = pins.get("prebuilt", {}).get("assets", {}).get(key)
+    if pinned is None:
+        state = f"models/sources.json pins no package for {key} yet"
+    elif pinned == {"file": archive.name, "sha256": digest}:
+        state = f"identical to the package models/sources.json pins (release {pins['prebuilt']['tag']})"
+    else:
+        state = (f"differs from the package models/sources.json pins for {key} "
+                 f"({pinned['sha256']}, release {pins['prebuilt']['tag']}): a new release is needed")
+    print(f"  {state}")
+    if args.check and not state.startswith("identical"):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

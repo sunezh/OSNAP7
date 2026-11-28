@@ -54,6 +54,7 @@ if [ "$_osnap7_ok" = 1 ]; then
     _osnap7_built="$(sed -n 's/^Platform: *//p' "$_osnap7_models/build-info.txt" 2>/dev/null | head -n 1)"
     case "$(uname -s)-$(uname -m)" in
       Linux-x86_64)  _osnap7_here="linux-x86_64" ;;
+      Linux-aarch64) _osnap7_here="linux-aarch64" ;;
       Darwin-arm64)  _osnap7_here="macos-aarch64" ;;
       Darwin-x86_64) _osnap7_here="macos-x86_64" ;;
       *)             _osnap7_here="" ;;  # build.py has no models for it: nothing to compare
