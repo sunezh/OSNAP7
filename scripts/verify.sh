@@ -18,12 +18,13 @@
 #   --render: SVG of every testbench and symbol in build/verify/img (plus PNG when
 #   inkscape is available) for a visual check.
 #
-# Environment: TT_FLOWS (template clone; default ~/Analog/Tooling/TinyTapeout_Flows),
+# Environment: TT_FLOWS, a TinyTapeout_Flows clone to test against; if unset, the template is
+# cloned from GitHub into build/TinyTapeout_Flows on first use (needs network once).
 # XSCHEM, NGSPICE, INKSCAPE (default: from PATH).
 set -uo pipefail
 
 OSNAP7="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TT_FLOWS="${TT_FLOWS:-$HOME/Analog/Tooling/TinyTapeout_Flows}"
+TT_FLOWS="${TT_FLOWS:-}"
 XSCHEM="${XSCHEM:-xschem}"
 NGSPICE="${NGSPICE:-ngspice}"
 INKSCAPE="${INKSCAPE:-inkscape}"
@@ -40,7 +41,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/netlist" "$OUT/log"
 
 # Reference values: hand-written decks, TT, 25 C, l=20n (ASAP7's fixed gate length),
-# generic OSDI, ngspice-45. See issues.md I7 for why l=20n.
+# generic OSDI, ngspice-45. l=20n because ASAP7's own device cells fix it there.
 declare -A REF=(
   [n_slvt]=49.12 [n_lvt]=43.34 [n_rvt]=35.87 [n_sram]=26.52
   [p_slvt]=44.75 [p_lvt]=38.92 [p_rvt]=31.86 [p_sram]=25.97
@@ -108,6 +109,14 @@ done
 
 echo "3. Template integration (TinyTapeout_Flows main, unmodified)"
 BLK="$OUT/block"
+if [ -z "$TT_FLOWS" ]; then
+  TT_FLOWS="$OSNAP7/build/TinyTapeout_Flows"
+  if [ ! -d "$TT_FLOWS/.git" ]; then
+    echo "  fetching the template: git clone --depth 1 https://github.com/UW-ASIC/TinyTapeout_Flows"
+    git clone --quiet --depth 1 --branch main https://github.com/UW-ASIC/TinyTapeout_Flows "$TT_FLOWS" ||
+      { bad "could not clone the template (offline? set TT_FLOWS to a local clone)"; echo "$pass passed, $fail failed"; exit 1; }
+  fi
+fi
 mkdir -p "$BLK/build/schematic" "$BLK/schematics" "$BLK/symbols"
 if git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/xschemrc > "$BLK/build/schematic/xschemrc" 2>/dev/null &&
    git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/Makefile > "$BLK/build/schematic/Makefile" 2>/dev/null &&

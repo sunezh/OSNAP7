@@ -5,13 +5,13 @@
 # Output (the directory $ASAP7_MODELS points to):
 #   bsimcmg.osdi  BSIM-CMG 111 compiled with `openvaf-r --target_cpu generic`. EDA-Packaged
 #                 compiles it for its CI machine's CPU (AVX-512), which crashes ngspice on
-#                 CPUs without AVX-512 (issues.md I1, decision D2).
+#                 CPUs without AVX-512.
 #   asap7.lib     sections tt / ff / ss. Each section loads bsimcmg.osdi itself (pre_osdi)
 #                 and includes that corner's cards, so a netlist needs a single line:
 #                   .lib "$ASAP7_MODELS/asap7.lib" tt
 #
 # The cards and the Verilog-A source are read from EDA-Packaged's `asap7` package; nothing
-# in EDA-Packaged is changed (decision D1). The revision is pinned so an upstream change
+# in EDA-Packaged is changed. The revision is pinned so an upstream change
 # cannot silently change these models. To update: change `rev`, then `source env.sh`.
 let
   rev = "13c09bb8d1d02ca6202be35aaf2ebc9c62c51952";

@@ -13,10 +13,11 @@ What you get:
 
 ```bash
 ./env.sh                                  # the template shell, sky130 as usual
-source ~/<Wherever you put this repo>/OSNAP7/env.sh      # this shell now uses ASAP7
+source /path/to/OSNAP7/env.sh             # this shell now uses ASAP7
 cd analog/<block>/build/schematic
 make schematic
 ```
+Note: the above must be done everytime you re-enter the nix shell.
 
 In Xschem:
 1. Place transistors from `asap7/` with **Shift+I** (or **Insert**), e.g. `asap7/nmos_rvt.sym`.
@@ -91,7 +92,7 @@ Each one prints its results and writes its waveforms to `<name>.raw` next to the
 - **FinFETs only.** ASAP7 has no resistors, capacitors, inductors or diodes. Use Xschem's ideal `devices/res.sym`, `capa.sym` and `ind.sym`, or MOS capacitors.
 - **TT/FF/SS corners only.** There are no skewed corners and no mismatch or Monte Carlo data.
 - **1/f noise is not calibrated.** Noise analysis works, but the ASAP7 cards set no flicker-noise parameters, so 1/f noise uses BSIM-CMG's built-in defaults. Treat low-frequency noise numbers as rough.
-- **Accuracy against the ASAP7 paper** (`scripts/paper_check.py`; details in issues.md):
+- **Accuracy against the ASAP7 paper** (run `python3 scripts/paper_check.py` for the full table):
   - Drive current is 2–7% low.
   - Thresholds are within 17 mV.
   - Subthreshold swing is within 6%.
@@ -115,7 +116,7 @@ The script runs headless and prints PASS/FAIL per check. It checks:
 - that every Xschem netlist simulates identically to its hand-written deck at tt, ff and ss.
 
 Options:
-- `TT_FLOWS=<path>` points it at your template clone.
+- `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
 
 ## How it works
@@ -128,16 +129,40 @@ Options:
 | `scripts/gen_symbols.py` | Generates the 8 transistor symbols. Change the script, not the `.sym` files. |
 | `scripts/verify.sh`, `scripts/paper_check.py`, `scripts/decks/` | Checks: the headless installation check; the comparison with the ASAP7 paper; the hand-written reference netlists. |
 
+EDA-Packaged is a third-party repository (the template depends on it too). OSNAP7 pins a revision, so builds stay reproducible as long as that revision remains on GitHub. Its public `omarsiwy` cachix cache provides prebuilt downloads; without it, Nix compiles OpenVAF from source, which is slow but works. The first `source env.sh` needs network access, later runs do not.
+
 To move to a newer EDA-Packaged:
 1. Change `rev` in `nix/models.nix`.
 2. Source `env.sh` again.
 3. Run `scripts/verify.sh`. If the models changed on purpose, update its reference values.
 
-Project notes: [instructions.md](instructions.md), [plan.md](plan.md), [issues.md](issues.md) (decisions and known issues), [Research/resources.md](Research/resources.md).
+Background research and design decisions: [Research/resources.md](Research/resources.md).
+
+## Future work
+
+**Schematic library**
+- Standard cells: the ASAP7 `asap7sc7p5t` library as Xschem gate symbols backed by SPICE subcircuits.
+- 3-terminal transistor symbols, with the body set by a property as in sky130's `nfet3_*`.
+- Operating-point annotation: gm, Id and Vth shown on the symbols after a simulation.
+
+**Models**
+- Leakage accuracy: off-currents differ from the paper by up to 5×, mostly from gate-induced drain leakage. Comparing against BSIM-CMG 107, the version the cards were made for, would show whether the newer model is the cause.
+- Upstream fix: add `--target_cpu generic` to EDA-Packaged's own ASAP7 build. Its cached model would then work on every CPU, and OSNAP7 could drop its local compile.
+
+**Environment and tooling**
+- Template integration: let TinyTapeout_Flows select the PDK itself, for example `./env.sh analog asap7` or `PDK=asap7` in a project's config. Its shell would then fetch OSNAP7 and select ASAP7 on entry, so `source env.sh` is no longer needed after every `./env.sh`.
+- Standalone use, without TinyTapeout_Flows, for people with their own workflow who already have Xschem and ngspice 44 or newer installed: a short guide to using the symbols and models in any Xschem setup, and a way to skip `verify.sh`'s template check. Optionally, prebuilt models (the OSDI and the cards) published as a download, so that Nix is not needed at all; that would cover x86-64 Linux only, unless more platforms are built.
+- macOS: the template uses Homebrew there, and OSNAP7 currently needs Nix.
+- Continuous integration: run `scripts/verify.sh` (already fully headless) on every push.
+- Layout viewing in KLayout: the ASAP7 package ships a KLayout DRC deck and layer files. ASAP7 still cannot be fabricated.
+
+**Project**
+- Choose a license.
 
 ## Credits and licenses
 
 - **ASAP7 PDK:** L.T. Clark et al., Arizona State University and ARM. BSD-3-Clause. Fetched through EDA-Packaged, not stored here.
+- **ASAP7 paper** (the source of the reference values): L.T. Clark et al., *Microelectronics Journal* 53 (2016) 105–115. It is paywalled at the publisher, but a copy ships in the PDK repository as `docs/mej_paper_asap7.pdf`.
 - **BSIM-CMG Verilog-A:** UC Berkeley. ECL-2.0. Compiled locally by Nix, not stored here.
 - **Transistor symbol drawings:** adapted from [xschem_sky130](https://github.com/StefanSchippers/xschem_sky130), © 2021 Stefan Frederik Schippers, Apache-2.0. The notice is kept in every generated symbol.
 - **OpenVAF-reloaded (`openvaf-r`):** GPL-3.0. Used as a build tool only.

@@ -1,12 +1,12 @@
 # ASAP7 → Xschem: Research
 
-Research for the OSNAP7 project (goal: everything needed to do ASAP7 schematic work in Xschem, fitted to the TinyTapeout_Flows template). Written 2026-11-27. Every number below was measured on this machine unless marked otherwise. The throwaway prototypes lived in the session scratchpad and are not part of the repo.
+Research for the OSNAP7 project (goal: everything needed to do ASAP7 schematic work in Xschem, fitted to the TinyTapeout_Flows template). Written 2026-11-27. Unless marked otherwise, every number was measured with ngspice-45 on x86-64 Linux, on a CPU without AVX-512. Throwaway prototypes are not part of the repo.
 
 ## 1. Key findings
 
 1. **Models exist; Xschem material does not.** EDA-Packaged's `asap7` package already turns the ASAP7 HSPICE cards into BSIM-CMG cards that ngspice can load via OSDI. It has no Xschem symbols, no xschemrc and no testbenches. That gap is what OSNAP7 fills.
 2. **The template needs no changes.** The template's schematic `xschemrc` resolves the PDK as `$PDK_ROOT/$PDK` from the environment and sources `$PDK_ROOT/$PDK/libs.tech/xschem/xschemrc`. An open_pdks-style ASAP7 tree, selected by exporting `PDK_ROOT`/`PDK` after entering the template shell, worked end to end with an unmodified copy of that xschemrc: correct netlist, and ngspice-45 simulated it.
-3. **A portable OSDI is cheap.** `openvaf-r --target_cpu generic` compiles BSIM-CMG in about 13 s. The result has 0 AVX-512 instructions, runs here and gives the expected currents. The cached build (461 AVX-512 instructions) crashes ngspice here with `internal error -- illegal instruction`.
+3. **A portable OSDI is cheap.** `openvaf-r --target_cpu generic` compiles BSIM-CMG in about 13 s. The result has 0 AVX-512 instructions, runs on any x86-64 CPU and gives the expected currents. The cached build (461 AVX-512 instructions) crashes ngspice on CPUs without AVX-512 with `internal error -- illegal instruction`.
 4. **Instances need the `N` prefix in ngspice.** That applies to both NMOS and PMOS. `M` fails with "incorrect model type", because these are OSDI devices, not built-in MOSFETs.
 5. **The model can load itself.** `pre_osdi` inside a `.control` block within each `.lib` section works. A netlist then needs only `.lib <path>/asap7.lib tt`, the same one-line usage as sky130.
 6. **The sky130 symbol drawings can be reused directly** (Apache-2.0). Their properties (W/L, area/perimeter formulas, X-subcircuit naming) must be replaced with FinFET ones (`nfin`, `nf`, `m`, model, prefix `N`).
@@ -15,16 +15,16 @@ Research for the OSNAP7 project (goal: everything needed to do ASAP7 schematic w
 
 | Resource | Where | Version | License | Role |
 |---|---|---|---|---|
-| ASAP7 package (`asap7`) | `github:OmarSiwy/EDA-Packaged` → `nix/asap7.nix` (upstream HEAD 13c09bb); in store as `…-asap7-1.7-unstable-2024-07-18` | asap7_pdk_r1p7 @ 58d72c9 | PDK BSD-3; BSIM-CMG VA ECL-2.0; KLayout files BSD-2/BSD-3 | Model cards, BSIM-CMG Verilog-A, ngspice `.lib`, DRM, paper |
+| ASAP7 package (`asap7`) | [OmarSiwy/EDA-Packaged](https://github.com/OmarSiwy/EDA-Packaged) → `nix/asap7.nix`, pinned at 13c09bb; package version `1.7-unstable-2024-07-18` | asap7_pdk_r1p7 @ 58d72c9 | PDK BSD-3; BSIM-CMG VA ECL-2.0; KLayout files BSD-2/BSD-3 | Model cards, BSIM-CMG Verilog-A, ngspice `.lib`, DRM, paper |
 | OpenVAF-reloaded (`openvaf-r`) | EDA-Packaged `nix/openvaf.nix` (arpadbuermen/OpenVAF @ 2e06643, LLVM 18) | unstable-2026 | GPL-3.0 (tool only) | Compiles `bsimcmg.va` to `bsimcmg.osdi` |
-| ngspice | nixpkgs 25.11 (template shell) | 45 | BSD-3 | Simulator. The host `/usr/bin/ngspice` is ngspice-42 and is not used. |
-| Xschem | nixpkgs 25.11 (template shell) | 3.4.7 (3.4.6 also in store) | GPL-2.0 | Schematic capture |
-| sky130 Xschem library | volare: `~/.volare/sky130A/libs.tech/xschem` (xschem_sky130) | volare sky130 fa87f8f | Apache-2.0, © 2021 Stefan Frederik Schippers | Symbol drawings and library conventions to adapt |
-| TinyTapeout_Flows | `~/Analog/Tooling/TinyTapeout_Flows`, `main` @ 77aa98a (= GitHub) | — | — | Target workflow |
-| ASAP7 DRM | `<asap7>/docs/asap7_drm_201207a.pdf` | 2012-07a | BSD-3 | Device and layer facts |
-| ASAP7 paper | `<asap7>/docs/mej_paper_asap7.pdf`: L.T. Clark et al., "ASAP7: A 7-nm finFET predictive process design kit", *Microelectronics Journal* 53 (2016) 105–115 | — | — | VDD, gate length, Vt flavours |
+| ngspice | nixpkgs 25.11 (template shell) | 45 | BSD-3 | Simulator. Older distribution packages (e.g. ngspice-42) cannot load the models (§4). |
+| Xschem | nixpkgs 25.11 (template shell) | 3.4.7 (also tested with 3.4.4) | GPL-2.0 | Schematic capture |
+| sky130 Xschem library | [xschem_sky130](https://github.com/StefanSchippers/xschem_sky130), as installed by volare at `$PDK_ROOT/sky130A/libs.tech/xschem` | volare sky130 fa87f8f | Apache-2.0, © 2021 Stefan Frederik Schippers | Symbol drawings and library conventions to adapt |
+| TinyTapeout_Flows | [UW-ASIC/TinyTapeout_Flows](https://github.com/UW-ASIC/TinyTapeout_Flows), `main` @ 77aa98a | — | — | Target workflow |
+| ASAP7 DRM | `docs/asap7_drm_201207a.pdf` in the public [asap7_pdk_r1p7](https://github.com/The-OpenROAD-Project/asap7_pdk_r1p7) repo | 2012-07a | BSD-3 | Device and layer facts |
+| ASAP7 paper | L.T. Clark et al., "ASAP7: A 7-nm finFET predictive process design kit", *Microelectronics Journal* 53 (2016) 105–115. Paywalled at the publisher; a copy ships in the same repo as `docs/mej_paper_asap7.pdf` | — | — | VDD, gate length, Vt flavours |
 
-The local `~/Analog/Tooling/EDA-Packaged` is a fork (`sunezh/EDA-Packaged`). When this research started it did not contain upstream's 13c09bb. A `git pull` at 12:53 the same day, not part of this work, merged it (HEAD bec375c). Either way, the template pulls upstream, so OSNAP7 references upstream too.
+EDA-Packaged is a third-party repository; the template uses it too. OSNAP7 pins revision 13c09bb, so the models stay reproducible as long as that revision remains on GitHub. Its prebuilt downloads come from the public `omarsiwy` cachix cache; without that cache, Nix builds OpenVAF from source.
 
 ### Contents of the `asap7` package (7 MB)
 
@@ -46,13 +46,13 @@ docs/ (DRM, paper)  klayout/ (DRC, lyp, lyt)  cdslib/  asap7ssc7p5t_05/ (3 Virtu
 - **Not in the PDK:** resistors, capacitors, inductors, diodes, BJTs and thick-oxide devices. For passives, use Xschem's ideal `devices/res.sym`, `capa.sym` and `ind.sym`; for realistic capacitors, use MOS capacitors.
 - **Corners:** TT, FF and SS only. There are no skewed corners (FS/SF) and no mismatch or Monte Carlo data. Temperature is set with `.temp`.
 - **Nominal VDD is 0.7 V** (paper).
-- **Single fixed gate length.** The paper says SADP allows one fixed Lg, and DRM rule GATE.W.1 fixes the drawn gate width at exactly 20 nm. The cards default to `l=21n`, but ASAP7's own Cadence cells always netlist `l=20n` (fixed, not editable), so OSNAP7 does the same (issues.md I7). Other geometry: `tfin=6.5n`, `hfin=32n`, `fpitch=27n`.
+- **Single fixed gate length.** The paper says SADP allows one fixed Lg, and DRM rule GATE.W.1 fixes the drawn gate width at exactly 20 nm. The cards default to `l=21n`, but ASAP7's own Cadence cells always netlist `l=20n` (fixed, not editable), so OSNAP7 does the same. Other geometry: `tfin=6.5n`, `hfin=32n`, `fpitch=27n`.
 - **Card switches:** `igcmod=1` (gate leakage on), `gidlmod=1`, `rdsmod=0`, `rgatemod=0`, `shmod=0`, `geomod=1`, `bulkmod=1`, `tnom=25`.
 - **BSIM-CMG instance parameters that matter for schematics:**
   - `nfin`: fins per finger (real-valued, but physically an integer).
   - `nf`: fingers (integer ≥ 1).
   - `m`: multiplier. OpenVAF provides it, and it was verified.
-  - `l`: fixed at `20n`, as ASAP7's own cells pass it (decided during implementation, issues.md I7).
+  - `l`: fixed at `20n`, as ASAP7's own cells pass it (decided during implementation).
 
   The remaining instance parameters (`nrs`, `nrd`, `aseo`, `adeo`, …) default to 0 and are not needed for schematic work.
 
@@ -67,7 +67,6 @@ ngspice-45 with the locally compiled generic OSDI, 25 °C, |Vgs| = |Vds| = 0.7 V
 | SS | | | 27.6 | | | | 23.7 | |
 
 - The ordering is as expected: SLVT > LVT > RVT > SRAM, and FF > TT > SS.
-- The RVT values match those measured in the earlier PAM4SerDes session (35.4 / 31.1).
 - **Scaling** (`nmos_lvt`, 27 °C): `nfin=1` gives 42.77 µA. `nfin=2`, `nf=2` and `m=2` each give 85.55 µA (exactly 2×).
 - **Operating-point values** are readable as `@<device>[ids|gm|gds|vth|vdssat|cggi|…]`. Example: `nmos_rvt nfin=4` at Vgs = 0.45 V, Vds = 0.7 V gives Ids = 35.7 µA, gm = 360.5 µS, gds = 7.17 µS, Vth = 0.353 V, Vdsat = 0.148 V, Cgg = 87 aF, gm/Id = 10.1 V⁻¹.
 - **Inverter** (nfin=2 each, 1 fF load, 0.7 V, TT): tpHL = 7.4 ps, tpLH = 8.6 ps.
@@ -80,16 +79,16 @@ ngspice-45 with the locally compiled generic OSDI, 25 °C, |Vgs| = |Vds| = 0.7 V
 | `pre_osdi <file>` in a `.control` block loads the model before the netlist is parsed | Verified |
 | `pre_osdi` inside a `.lib` section works, so a one-line `.lib … tt` is enough | Verified |
 | Environment variables expand in `pre_osdi` and `.lib` paths (`$ASAP7_ROOT/…`) | Verified |
-| Environment variables do *not* expand in `.spiceinit` `set` lines | From the PAM4SerDes notes, not re-tested |
+| Environment variables do *not* expand in `.spiceinit` `set` lines | Observed in earlier testing, not re-tested |
 | Several `.control` blocks in one netlist work (model loading + user analysis) | Verified |
-| No dependence on `~/.spiceinit` (the user's `ngbehavior=hsa` is not required) | Verified with an empty HOME |
-| The cached OSDI crashes here: `internal error -- illegal instruction` | Verified |
+| No dependence on a user `~/.spiceinit` (for example, `set ngbehavior=hsa` is not required) | Verified with an empty HOME |
+| The cached OSDI crashes ngspice on a CPU without AVX-512: `internal error -- illegal instruction` | Verified |
 | `openvaf-r --target_cpu generic bsimcmg.va -o bsimcmg.osdi`: about 13 s, 0 AVX-512 instructions, results identical | Verified |
 | `openvaf-r` exits 0 even if its link step fails, so check that the `.osdi` exists | From the EDA-Packaged comments |
-| `pre_osdi` running twice (e.g. two `.lib` sections in one netlist) | Not tested |
+| `pre_osdi` running twice (e.g. two `.lib` sections in one netlist) | Verified later: harmless, but with two corners ngspice silently keeps the first |
 | AC and noise analysis work with the OSDI device (common-source test: 8.2 dB gain; output noise 503 nV/√Hz at 1 kHz, 20 nV/√Hz at 100 MHz) | Verified (during implementation) |
-| openvaf-r writes OSDI 0.4, which ngspice loads from version 44. ngspice-42 rejects it and does not expand environment variables in `.lib` paths | Verified (issues.md I6) |
-| OpenVAF-reloaded language limits (rejected builtins; `@(cross)`/`@(timer)` silently ignored) do not affect BSIM-CMG | From its source (issues.md I5) |
+| openvaf-r writes OSDI 0.4, which ngspice loads from version 44. ngspice-42 rejects it and does not expand environment variables in `.lib` paths | Verified |
+| OpenVAF-reloaded language limits (rejected builtins; `@(cross)`/`@(timer)` silently ignored) do not affect BSIM-CMG | From its source |
 
 ## 5. Xschem
 
@@ -112,7 +111,7 @@ ngspice-45 with the locally compiled generic OSDI, 25 °C, |Vgs| = |Vds| = 0.7 V
 - **Removed:** W, L, ad/as/pd/ps, nrd/nrs, sa/sb/sd and the gm/Id hooks.
 - **Corner symbol:** sky130's `corner.sym` is a `netlist_commands` symbol that uses `tcleval` over `$::SKYWATER_MODELS`. The ASAP7 version needs only `.lib $::ASAP7_MODELS/asap7.lib @corner` (if the `.lib` loads the model itself), with corners tt/ff/ss and `only_toplevel=true`.
 
-### Prototype (throwaway, scratchpad)
+### Prototype (throwaway, not in the repo)
 - `nmos_rvt.sym` and `pmos_rvt.sym` were generated from the sky130 drawings. With `corner.sym` and an inverter testbench, Xschem produced:
   ```
   NM1 OUT IN VDD VDD pmos_rvt nfin=2 nf=1 m=1
@@ -126,7 +125,7 @@ ngspice-45 with the locally compiled generic OSDI, 25 °C, |Vgs| = |Vds| = 0.7 V
 ### Headless use (for verification)
 - **Netlist:** `xschem -n -s -q -x -r [-o <dir>] <file.sch>`. Run it from the block's `build/schematic/` so the template's `./xschemrc` is the one loaded, exactly as with `make schematic`.
 - **Image:** `xschem -q -x -r --svg --plotfile <out.svg> <file.sch>`, then `inkscape --export-type=png` (Inkscape is in the template shell). The images can be inspected for visual checks.
-- **GUI:** WSLg is available (`DISPLAY=:0`), but the GUI was not exercised during research.
+- **GUI:** not exercised during research.
 
 ## 6. Template integration (TinyTapeout_Flows `main` @ 77aa98a)
 
@@ -141,24 +140,24 @@ ngspice-45 with the locally compiled generic OSDI, 25 °C, |Vgs| = |Vds| = 0.7 V
 - **The shell resets the PDK.** `.flows/env/shell.nix` exports `PDK=sky130A` and `PDK_ROOT=~/.volare` every time the shell is entered. ASAP7 must therefore be selected *after* entering the shell (e.g. by sourcing an OSNAP7 env script) and again after each re-entry.
 - **`make spice`** runs `ngspice -b` on `netlist/*.spice` (hand-written or DeSpice netlists, not Xschem's output in `build/schematic/spice/`). With the model loading inside the `.lib` file, those netlists need only the one `.lib` line.
 - **Not usable with ASAP7:**
-  - `make sim` needs SpiceRack (disabled upstream, see issues I3).
+  - `make sim` needs SpiceRack (disabled upstream).
   - The netlist-first tools (`cktimg_to_xschem.py`, `xschem_sky130.json`) are specific to sky130 and also disabled.
   - Layout, DRC, LVS and TinyTapeout: ASAP7 cannot be fabricated, has no Magic tech file, and its official decks are Calibre-only.
 - The template's `env.sh` runs `cachix use omarsiwy`, so the EDA-Packaged `asap7` and `openvaf` packages download prebuilt.
 
-## 7. Getting the models self-contained (decision D1/D2)
+## 7. Getting the models self-contained
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
 | **A: build on EDA-Packaged outputs** | Small OSNAP7 derivation takes `asap7` (cards, VA) and `openvaf` from a *pinned* EDA-Packaged revision, compiles a generic `bsimcmg.osdi` and writes an `asap7.lib` with the model loading built in | Nothing modified upstream; downloads only 7 MB + openvaf from cachix; about 13 s local compile; reproducible | Depends on EDA-Packaged's output layout (pinning protects against changes) |
 | B: reimplement | Fetch asap7_pdk_r1p7 and the BSIM-CMG VA; redo the card conversion | Fully independent | Duplicates about 100 lines of conversion logic plus the openvaf packaging |
-| C: override EDA-Packaged's derivation | `overrideAttrs` with `--target_cpu generic` (what the PAM4SerDes session did) | One small change | Rebuilds the whole package; breaks if upstream restructures |
+| C: override EDA-Packaged's derivation | `overrideAttrs` with `--target_cpu generic` | One small change | Rebuilds the whole package; breaks if upstream restructures |
 
 Recommendation: **A**.
 - `nix-build … -o pdk/asap7/libs.tech/ngspice` creates a garbage-collection root, which also fixes the "unprotected store path" problem.
 - `builtins.getFlake` needs `--extra-experimental-features flakes`; the template's `env.sh` already passes that.
 
-## 8. Standard cells (deferred, decision D4)
+## 8. Standard cells (deferred)
 
 - **What they are:** digital gates with layout, timing and SPICE views. In Xschem they are gate symbols that simulate through their SPICE subcircuits. They are not needed for transistor-level schematics.
 - **Where they are:** the ASAP7 library (asap7sc7p5t, about 2.8 GB, also vendored in OpenROAD-flow-scripts `platforms/asap7`) is not in the `asap7` package.
@@ -166,9 +165,9 @@ Recommendation: **A**.
 
 ## 9. Open points carried into the plan
 
-- **Gate length:** fixed by the PDK. Do not show `L` on symbols. Resolved during implementation: the symbols write `l=20n`, as the PDK's own cells do (issues.md I7).
+- **Gate length:** fixed by the PDK. Do not show `L` on symbols. Resolved during implementation: the symbols write `l=20n`, as the PDK's own cells do.
 - **Default `nfin`:** 1 (minimum device), changed per instance.
 - **Operating-point annotation** (gm/Id/Vth shown on the symbol after a run): ngspice exposes the values (§3), but Xschem's back-annotation needs the device paths and saved vectors. Optional extra.
 - **3-terminal variants** (bulk as a property, like sky130's `nfet3_*`): convenience only. Optional extra.
 - **OSNAP7's own license:** not set. The adapted drawings are Apache-2.0 and need attribution kept.
-- **Untested:** loading the OSDI twice; Xschem GUI interaction (to be covered in verification).
+- **Untested during research:** loading the OSDI twice (later verified: the first corner wins); Xschem GUI interaction (left to a manual check).

@@ -2,3 +2,5 @@
 /pdk/asap7/libs.tech/ngspice
 # Output of scripts/verify.sh
 /build/
+# Private project notes (instructions, plan, issues log)
+/notes/
