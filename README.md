@@ -196,7 +196,7 @@ Task codes are stable; refer to them in issues, branches and commits (e.g. `MOD-
 | ENV-2 | Standalone use (**done**) | Works without the template, with or without Nix (see [Standalone use](#standalone-use-without-the-template)). Without Nix, `models/build.py` installs prebuilt models on Linux x86-64 and compiles them on macOS. `verify.sh --no-template` checks a standalone setup. |
 | ENV-3 | macOS | The template uses Homebrew there. To test on a Mac: `models/build.py`'s compile route (OpenVAF's official release; needs the Xcode command-line tools), `env.sh` under zsh (already tested on Linux), and the Nix route (it evaluates for Apple Silicon, and OpenVAF is cached for it). Prebuilt Mac packages would remove the compiler requirement. |
 | ENV-4 | Continuous integration | Run `scripts/verify.sh` (already fully headless) on every push, and build and publish the prebuilt model packages (`models/package.py`) for each platform. |
-| ENV-5 | Layout viewing in KLayout | Register the ASAP7 KLayout tech, layer and DRC files that ship with the PDK. For learning and area estimates only; ASAP7 cannot be fabricated. |
+| ENV-5 | Layout viewing in KLayout | Set up KLayout for ASAP7. The PDK itself ships DRC rules only for Calibre (commercial); OpenROAD-flow-scripts has ASAP7 KLayout tech and layer files (`asap7.lyt`, `asap7.lyp`; license to check), and DRC would need porting or another source. For learning and area estimates only; ASAP7 cannot be fabricated. |
 
 **Project**
 
