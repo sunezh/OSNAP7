@@ -1,13 +1,16 @@
-# OSNAP7: ASAP7 device models for ngspice, built from original sources.
+# OSNAP7: ASAP7 device models for ngspice, built from original sources (the Nix route).
 #
 #   nix-build nix/models.nix -o pdk/asap7/libs.tech/ngspice     (env.sh runs this)
 #
-# Inputs, all pinned so nothing changes silently:
-#   nixpkgs      nixos-unstable, for OpenVAF-Reloaded (`openvaf`, binary openvaf-r). Only
-#                nixos-unstable packages it; this revision is prebuilt on cache.nixos.org
-#                for x86_64-linux, aarch64-linux and aarch64-darwin.
-#   ASAP7 PDK    The-OpenROAD-Project/asap7_pdk_r1p7: the HSPICE cards (BSD-3-Clause).
-#   BSIM-CMG     111.0.0 Verilog-A from OpenVAF-Reloaded's source tree (ECL-2.0).
+# Every input is pinned in models/sources.json, which models/build.py (the route without
+# Nix) reads too, so both routes build from exactly the same files:
+#   ASAP7 cards  The-OpenROAD-Project/asap7_pdk_r1p7 (BSD-3-Clause)
+#   BSIM-CMG     111.0.0 Verilog-A from OpenVAF-Reloaded's source tree (ECL-2.0)
+#   OpenVAF      OpenVAF-Reloaded from nixpkgs (`openvaf`, binary openvaf-r). Only
+#                nixos-unstable packages it; the pinned revision is prebuilt on
+#                cache.nixos.org for x86_64-linux, aarch64-linux and aarch64-darwin.
+# The conversion and the asap7.lib text come from models/asap7_models.py, shared with
+# build.py.
 #
 # Output (the directory $ASAP7_MODELS points to):
 #   bsimcmg.osdi  BSIM-CMG as a 4-terminal device, compiled with `--target_cpu generic` so
@@ -16,72 +19,60 @@
 #   asap7.lib     sections tt / ff / ss. Each section loads bsimcmg.osdi itself (pre_osdi)
 #                 and includes that corner's card, so a netlist needs a single line:
 #                   .lib "$ASAP7_MODELS/asap7.lib" tt
-#   cards/        the ASAP7 cards converted for BSIM-CMG 111 (nix/asap7_models.py)
+#   cards/        the ASAP7 cards converted for BSIM-CMG 111
 #   licenses/     ASAP7 (BSD-3-Clause) and BSIM-CMG (ECL-2.0) license texts
 #
-# To update an input: change its rev and hash, `source env.sh`, then run scripts/verify.sh.
+# To update an input: edit models/sources.json, `source env.sh`, run scripts/verify.sh.
 # `system` only needs setting to check another platform, e.g.
 #   nix-instantiate nix/models.nix --argstr system aarch64-darwin
 { system ? builtins.currentSystem }:
 let
-  nixpkgsRev = "2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
+  pins = builtins.fromJSON (builtins.readFile ../models/sources.json);
   pkgs = import (builtins.fetchTarball {
-    url = "https://github.com/NixOS/nixpkgs/archive/${nixpkgsRev}.tar.gz";
-    sha256 = "0fm3lxj743j3ksdhs31lb2sn9bkix3kvam2qb4hc8ipr2yzmbxbz";
+    url = "https://github.com/NixOS/nixpkgs/archive/${pins.nixpkgs.rev}.tar.gz";
+    inherit (pins.nixpkgs) sha256;
   }) { inherit system; };
+  inherit (pkgs) lib;
 
-  asap7 = pkgs.fetchFromGitHub {
-    owner = "The-OpenROAD-Project";
-    repo = "asap7_pdk_r1p7";
-    rev = "58d72c9d291e186a77468586ab0c43d8a21eda6a";
-    hash = "sha256-/U+NHOPT+qL1I2h2q4WudvLYNxQmCwxtJ9KANe9PPpw=";
-  };
-  openvaf = pkgs.openvaf;
-  bsimcmg = "${openvaf.src}/integration_tests/BSIMCMG";
+  # The pinned files of one source, as a directory tree (the files build.py downloads).
+  pinned = name:
+    let src = pins.${name}; in
+    pkgs.linkFarm "osnap7-${name}-sources" (lib.mapAttrsToList (file: sha256: {
+      name = file;
+      path = pkgs.fetchurl {
+        url = "https://raw.githubusercontent.com/${src.repo}/${src.rev}/${src.dir}${file}";
+        inherit sha256;
+      };
+    }) src.files);
+  asap7 = pinned "asap7";
+  bsimcmg = pinned "bsimcmg";
+  script = ../models/asap7_models.py;
+
+  # Both routes must compile with the same OpenVAF-Reloaded version.
+  pinnedOpenvaf = lib.removeSuffix "mob" (lib.removePrefix "v" pins.openvaf.version);
 in
+assert lib.assertMsg (pkgs.openvaf.version == pinnedOpenvaf)
+  "nixpkgs has OpenVAF ${pkgs.openvaf.version}, but models/sources.json pins ${pins.openvaf.version}";
 # runCommandCC rather than runCommand: openvaf-r links the .osdi with the C compiler.
-pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ openvaf pkgs.python3 ]; } ''
+pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ pkgs.openvaf pkgs.python3 ]; } ''
   mkdir -p $out/cards $out/licenses
-  python3 ${./asap7_models.py} va ${bsimcmg} va
+  python3 ${script} va ${bsimcmg} va
   for c in TT FF SS; do
-    python3 ${./asap7_models.py} card ${asap7}/models/hspice/7nm_''${c}_160803.pm $out/cards/7nm_$c.pm
+    python3 ${script} card ${asap7}/models/hspice/7nm_''${c}_160803.pm $out/cards/7nm_$c.pm
   done
   cp ${asap7}/LICENSE $out/licenses/ASAP7-LICENSE
   cp va/LICENSE.txt $out/licenses/BSIM-CMG-LICENSE.txt
   cp va/NOTICE.txt $out/licenses/BSIM-CMG-NOTICE.txt
 
-  (cd va && openvaf-r --target_cpu generic bsimcmg.va -o $out/bsimcmg.osdi)
+  openvaf-r --target_cpu generic $PWD/va/bsimcmg.va -o $out/bsimcmg.osdi
   # openvaf-r exits 0 even when its link step fails, leaving only object files behind.
   test -f $out/bsimcmg.osdi
   rm -f $out/*.o $out/*.o[0-9]*
-  ${pkgs.lib.optionalString (system == "x86_64-linux") ''
+  ${lib.optionalString (system == "x86_64-linux") ''
     if ${pkgs.binutils-unwrapped}/bin/objdump -d $out/bsimcmg.osdi | grep -q '%zmm'; then
       echo "bsimcmg.osdi contains AVX-512 instructions: --target_cpu generic did not apply" >&2
       exit 1
     fi
   ''}
-
-  cat > $out/asap7.lib <<EOF
-  * OSNAP7: ASAP7 r1p7 BSIM-CMG models for ngspice (generated by OSNAP7 nix/models.nix)
-  *
-  *   .lib "\$ASAP7_MODELS/asap7.lib" tt       corner: tt | ff | ss
-  *
-  * Each section loads bsimcmg.osdi (pre_osdi) before the netlist is parsed. Instances
-  * use the N prefix for NMOS and PMOS alike:  N1 d g s b nmos_rvt l=20n nfin=2
-  * Models: nmos_slvt nmos_lvt nmos_rvt nmos_sram pmos_slvt pmos_lvt pmos_rvt pmos_sram
-  * Pass l=20n, the PDK's fixed drawn gate length: ASAP7's own cells always do, and the
-  * card default (21 nm) is not used by ASAP7 netlists. Size with nfin, nf and m.
-  EOF
-  for c in tt ff ss; do
-    C=$(echo $c | tr a-z A-Z)
-    cat >> $out/asap7.lib <<EOF
-
-  .lib $c
-  .control
-  pre_osdi $out/bsimcmg.osdi
-  .endc
-  .include "$out/cards/7nm_$C.pm"
-  .endl $c
-  EOF
-  done
+  python3 ${script} lib $out
 ''

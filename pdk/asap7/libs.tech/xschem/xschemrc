@@ -1,27 +1,39 @@
 #### OSNAP7: ASAP7 for Xschem
 #
-# Loaded in one of two ways:
+# Loaded in one of three ways:
 #  * by the TinyTapeout_Flows schematic xschemrc, which sources
 #    $PDK_ROOT/$PDK/libs.tech/xschem/xschemrc. `source OSNAP7/env.sh` points PDK_ROOT and
 #    PDK here.
-#  * standalone, by starting xschem in this directory.
+#  * from your own xschemrc (usually ~/.xschem/xschemrc), with the line
+#      source /path/to/OSNAP7/pdk/asap7/libs.tech/xschem/xschemrc
+#  * by starting xschem in this directory.
 #
 # Symbols:  asap7/{nmos,pmos}_{slvt,lvt,rvt,sram}.sym  and  asap7/corner.sym
 # Examples: asap7_tests/
 
 #### MODELS
-# The models are the Nix build link that env.sh creates next to this directory.
+# The model folder next to this directory: built by env.sh (Nix) or models/build.py.
 # asap7/corner.sym writes $ASAP7_MODELS/asap7.lib into the netlist.
 set ASAP7_XSCHEM [file dirname [file normalize [info script]]]
 set ASAP7_MODELS [file join [file dirname $ASAP7_XSCHEM] ngspice]
 if {![file exists $ASAP7_MODELS/asap7.lib]} {
-  puts stderr "OSNAP7: no ASAP7 models at $ASAP7_MODELS; run: source <OSNAP7>/env.sh"
+  puts stderr "OSNAP7: no ASAP7 models at $ASAP7_MODELS; build them first (see the OSNAP7 README)"
 }
 
 #### LIBRARY PATH
-# For standalone use. The template's xschemrc replaces this after sourcing the file, and
-# adds this directory to its own path.
-set XSCHEM_LIBRARY_PATH {}
-append XSCHEM_LIBRARY_PATH ${XSCHEM_SHAREDIR}/xschem_library
-append XSCHEM_LIBRARY_PATH :[pwd]
-append XSCHEM_LIBRARY_PATH :$ASAP7_XSCHEM
+# Appended to, never reset: Xschem sets its default path before reading any xschemrc, and
+# your own xschemrc may have added more. Adds Xschem's library root (the example
+# testbenches use devices/... symbols) and this directory, each only if missing.
+# Inside the template nothing changes: its xschemrc sets the path again afterwards and
+# adds this directory itself.
+if {![info exists XSCHEM_LIBRARY_PATH]} {set XSCHEM_LIBRARY_PATH {}}
+foreach osnap7_path [list ${XSCHEM_SHAREDIR}/xschem_library $ASAP7_XSCHEM] {
+  if {[lsearch -exact [split $XSCHEM_LIBRARY_PATH :] $osnap7_path] < 0} {
+    if {$XSCHEM_LIBRARY_PATH eq {}} {
+      set XSCHEM_LIBRARY_PATH $osnap7_path
+    } else {
+      append XSCHEM_LIBRARY_PATH :$osnap7_path
+    }
+  }
+}
+unset osnap7_path

@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # OSNAP7 headless verification.
 #
-#   ./env.sh                       (in your TinyTapeout_Flows project: puts xschem/ngspice on PATH)
-#   source /path/to/OSNAP7/env.sh   (builds the models)
-#   /path/to/OSNAP7/scripts/verify.sh [--render]
+#   source /path/to/OSNAP7/env.sh        (models ready; xschem and ngspice on PATH)
+#   /path/to/OSNAP7/scripts/verify.sh [--no-template] [--render]
 #
 # Checks
-#   1. Models: asap7.lib and bsimcmg.osdi exist, and the OSDI has no AVX-512 instructions.
+#   1. Models: asap7.lib and bsimcmg.osdi exist (Nix build or models/build.py), and the
+#      OSDI has no AVX-512 instructions.
 #   2. The hand-written decks in scripts/decks give the reference values below (model drift).
 #   3. Template integration: a throwaway block made from the template's own schematic files
 #      (read from the TinyTapeout_Flows clone's main branch; the clone is not modified)
 #      passes `make update-pdk` and netlists every asap7_tests testbench, loading the
-#      template xschemrc exactly as `make schematic` does.
-#   4. Each Xschem netlist simulates and matches its hand-written deck (symbols, corner
-#      block and netlisting are right).
-#   5. Ring oscillator: ff faster than tt faster than ss, for both deck and Xschem netlist.
+#      template xschemrc exactly as `make schematic` does. Skipped with --no-template.
+#   4. Standalone Xschem: a throwaway HOME whose own ~/.xschem/xschemrc sets a library path
+#      and then sources OSNAP7's xschemrc, as a user without the template would. Every
+#      testbench netlists with no PDK variables set, and the user's path survives.
+#   5. Each Xschem netlist (template and standalone) simulates and matches its
+#      hand-written deck: symbols, corner block and netlisting are right.
+#   6. Ring oscillator: ff faster than tt faster than ss, for the decks and the netlists.
 #   --render: SVG of every testbench and symbol in build/verify/img (plus PNG when
 #   inkscape is available) for a visual check.
 #
@@ -28,17 +31,24 @@ TT_FLOWS="${TT_FLOWS:-}"
 XSCHEM="${XSCHEM:-xschem}"
 NGSPICE="${NGSPICE:-ngspice}"
 INKSCAPE="${INKSCAPE:-inkscape}"
-RENDER=0
-[ "${1:-}" = "--render" ] && RENDER=1
+RENDER=0 TEMPLATE=1
+for arg in "$@"; do
+  case "$arg" in
+    --render) RENDER=1 ;;
+    --no-template) TEMPLATE=0 ;;
+    *) echo "usage: $0 [--no-template] [--render]" >&2; exit 2 ;;
+  esac
+done
 
 # Test this checkout, whatever the calling shell had selected.
 export PDK_ROOT="$OSNAP7/pdk" PDK=asap7
 export ASAP7_MODELS="$OSNAP7/pdk/asap7/libs.tech/ngspice"
-TESTS="$OSNAP7/pdk/asap7/libs.tech/xschem/asap7_tests"
+XSCHEM_DIR="$OSNAP7/pdk/asap7/libs.tech/xschem"
+TESTS="$XSCHEM_DIR/asap7_tests"
 DECKS="$OSNAP7/scripts/decks"
 OUT="$OSNAP7/build/verify"
 rm -rf "$OUT"
-mkdir -p "$OUT/netlist" "$OUT/log"
+mkdir -p "$OUT/log"
 
 # Reference values: hand-written decks, TT, 25 C, l=20n (ASAP7's fixed gate length),
 # generic OSDI, ngspice-45. l=20n because ASAP7's own device cells fix it there.
@@ -50,6 +60,7 @@ declare -A REF=(
 )
 REF_TOL=0.01     # decks against the reference values
 MATCH_TOL=0.001  # Xschem netlists against the decks (same circuit, so identical)
+TBS="test_nmos test_pmos test_inv test_ringosc"
 
 pass=0 fail=0
 ok()  { printf '  PASS  %s\n' "$*"; pass=$((pass + 1)); }
@@ -62,18 +73,25 @@ near() { awk -v a="$1" -v b="$2" -v t="$3" \
 compare() { # LABEL GOT EXPECTED TOL
   if near "$2" "$3" "$4"; then ok "$1: $2 (expected $3)"; else bad "$1: got '${2}', expected $3 (tolerance $4)"; fi
 }
-sim() { # DECK LOG [CORNER]   (runs in the netlist folder, as Xschem's Simulate does)
-  if [ -n "${3:-}" ]; then
-    sed "s/\(asap7\.lib\"\) tt\$/\1 $3/" "$1" > "$2.sp"
-    ( cd "$OUT/netlist" && "$NGSPICE" -b "$2.sp" > "$2" 2>&1 )
+sim() { # DIR DECK LOG [CORNER]   (ngspice runs in DIR, as Xschem's Simulate runs in the netlist folder)
+  local deck="$2"
+  if [ -n "${4:-}" ]; then
+    sed "s/\(asap7\.lib\"\) tt\$/\1 $4/" "$2" > "$3.sp"
+    deck="$3.sp"
+  fi
+  ( cd "$1" && "$NGSPICE" -b "$deck" > "$3" 2>&1 )
+}
+netlist_ok() { # NETLIST LOG LABEL
+  if [ -s "$1" ] && ! grep -q -i -E 'not found|error' "$2"; then
+    ok "$3 ($(grep -c -E '^N' "$1") N-prefix device lines)"
   else
-    ( cd "$OUT/netlist" && "$NGSPICE" -b "$1" > "$2" 2>&1 )
+    bad "$3: $(grep -i -E 'not found|error' "$2" | head -1)"
   fi
 }
 
 echo "OSNAP7 verification ($OSNAP7)"
 for tool in "$XSCHEM" "$NGSPICE"; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool not found (enter the template shell first)" >&2; exit 2; }
+  command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool not found on PATH" >&2; exit 2; }
 done
 NGV="$("$NGSPICE" -v 2>/dev/null | sed -n 's/.*ngspice-\([0-9][0-9]*\).*/\1/p' | head -n 1)"
 if [ -z "$NGV" ] || [ "$NGV" -lt 44 ]; then
@@ -84,9 +102,12 @@ echo "tools: $("$XSCHEM" -v 2>&1 | head -n 1), ngspice-$NGV"
 
 echo "1. Models"
 if [ -f "$ASAP7_MODELS/asap7.lib" ] && [ -f "$ASAP7_MODELS/bsimcmg.osdi" ]; then
-  ok "models present: $(readlink -f "$ASAP7_MODELS")"
+  if [ -L "$ASAP7_MODELS" ]; then route="Nix build $(readlink -f "$ASAP7_MODELS")"
+  else route="models/build.py: $(head -n 1 "$ASAP7_MODELS/build-info.txt" 2>/dev/null)"; fi
+  ok "models present ($route)"
 else
-  bad "no models at $ASAP7_MODELS (run: source $OSNAP7/env.sh)"; echo "$pass passed, $fail failed"; exit 1
+  bad "no models at $ASAP7_MODELS (see the README: source env.sh, or python3 models/build.py)"
+  echo "$pass passed, $fail failed"; exit 1
 fi
 if [ "$(uname -m)" = x86_64 ] && command -v objdump >/dev/null 2>&1; then
   n=$(objdump -d "$ASAP7_MODELS/bsimcmg.osdi" | grep -c '%zmm')
@@ -96,81 +117,107 @@ else
 fi
 
 echo "2. Hand-written decks against reference values"
-sim "$DECKS/idsat.sp" "$OUT/log/deck_idsat"
+sim "$OUT/log" "$DECKS/idsat.sp" "$OUT/log/deck_idsat"
 for k in n_slvt n_lvt n_rvt n_sram p_slvt p_lvt p_rvt p_sram; do
   compare "deck idsat $k [uA/fin]" "$(value $k "$OUT/log/deck_idsat")" "${REF[$k]}" $REF_TOL
 done
-sim "$DECKS/inv.sp" "$OUT/log/deck_inv"
+sim "$OUT/log" "$DECKS/inv.sp" "$OUT/log/deck_inv"
 for k in tphl tplh; do compare "deck inverter $k [s]" "$(value $k "$OUT/log/deck_inv")" "${REF[$k]}" $REF_TOL; done
 for c in tt ff ss; do
-  sim "$DECKS/ringosc.sp" "$OUT/log/deck_ringosc_$c" $c
+  sim "$OUT/log" "$DECKS/ringosc.sp" "$OUT/log/deck_ringosc_$c" $c
   compare "deck ring oscillator $c [GHz]" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" "${REF[f_$c]}" $REF_TOL
 done
 
-echo "3. Template integration (TinyTapeout_Flows main, unmodified)"
-BLK="$OUT/block"
-if [ -z "$TT_FLOWS" ]; then
-  TT_FLOWS="$OSNAP7/build/TinyTapeout_Flows"
-  if [ ! -d "$TT_FLOWS/.git" ]; then
-    echo "  fetching the template: git clone --depth 1 https://github.com/UW-ASIC/TinyTapeout_Flows"
-    git clone --quiet --depth 1 --branch main https://github.com/UW-ASIC/TinyTapeout_Flows "$TT_FLOWS" ||
-      { bad "could not clone the template (offline? set TT_FLOWS to a local clone)"; echo "$pass passed, $fail failed"; exit 1; }
+SETS=""
+if [ $TEMPLATE -eq 1 ]; then
+  echo "3. Template integration (TinyTapeout_Flows main, unmodified)"
+  BLK="$OUT/block"
+  if [ -z "$TT_FLOWS" ]; then
+    TT_FLOWS="$OSNAP7/build/TinyTapeout_Flows"
+    if [ ! -d "$TT_FLOWS/.git" ]; then
+      echo "  fetching the template: git clone --depth 1 https://github.com/UW-ASIC/TinyTapeout_Flows"
+      git clone --quiet --depth 1 --branch main https://github.com/UW-ASIC/TinyTapeout_Flows "$TT_FLOWS" ||
+        { bad "could not clone the template (offline? set TT_FLOWS, or use --no-template)"; echo "$pass passed, $fail failed"; exit 1; }
+    fi
   fi
-fi
-mkdir -p "$BLK/build/schematic" "$BLK/schematics" "$BLK/symbols"
-if git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/xschemrc > "$BLK/build/schematic/xschemrc" 2>/dev/null &&
-   git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/Makefile > "$BLK/build/schematic/Makefile" 2>/dev/null &&
-   git -C "$TT_FLOWS" show main:.flows/analog/build/config.mk.template 2>/dev/null |
-     sed -e 's/@BLOCK_NAME@/osnap7_check/g' -e 's/@BLOCK_DEPENDS@//g' > "$BLK/build/config.mk"; then
-  ok "block created from $TT_FLOWS (main @ $(git -C "$TT_FLOWS" rev-parse --short main))"
-else
-  bad "could not read the template from $TT_FLOWS (set TT_FLOWS)"; echo "$pass passed, $fail failed"; exit 1
-fi
-# The Makefile refuses to run outside a nix shell; it only checks that the variable is set.
-if IN_NIX_SHELL="${IN_NIX_SHELL:-impure}" make -s -C "$BLK/build/schematic" update-pdk > "$OUT/log/update-pdk" 2>&1; then
-  ok "make update-pdk: $(grep -o 'PDK: .*' "$OUT/log/update-pdk")"
-else
-  bad "make update-pdk failed: $(tail -2 "$OUT/log/update-pdk")"
-fi
-TBS="test_nmos test_pmos test_inv test_ringosc"
-for tb in $TBS; do
-  ( cd "$BLK/build/schematic" &&
-    "$XSCHEM" -n -s -q -x -r -o "$OUT/netlist" "$TESTS/$tb.sch" > "$OUT/log/xschem_$tb" 2>&1 )
-  if [ -s "$OUT/netlist/$tb.spice" ] && ! grep -q -i -E 'not found|error' "$OUT/log/xschem_$tb"; then
-    ok "netlisted $tb.sch ($(grep -c -E '^N' "$OUT/netlist/$tb.spice") N-prefix device lines)"
+  mkdir -p "$BLK/build/schematic" "$BLK/schematics" "$BLK/symbols" "$OUT/netlist-template"
+  if git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/xschemrc > "$BLK/build/schematic/xschemrc" 2>/dev/null &&
+     git -C "$TT_FLOWS" show main:.flows/analog/build/schematic/Makefile > "$BLK/build/schematic/Makefile" 2>/dev/null &&
+     git -C "$TT_FLOWS" show main:.flows/analog/build/config.mk.template 2>/dev/null |
+       sed -e 's/@BLOCK_NAME@/osnap7_check/g' -e 's/@BLOCK_DEPENDS@//g' > "$BLK/build/config.mk"; then
+    ok "block created from $TT_FLOWS (main @ $(git -C "$TT_FLOWS" rev-parse --short main))"
   else
-    bad "netlisting $tb.sch: $(grep -i -E 'not found|error' "$OUT/log/xschem_$tb" | head -1)"
+    bad "could not read the template from $TT_FLOWS (set TT_FLOWS, or use --no-template)"; echo "$pass passed, $fail failed"; exit 1
   fi
-done
-if grep -q -E '^\.lib ".*/asap7\.lib" tt$' "$OUT/netlist/test_inv.spice" 2>/dev/null; then
-  ok "corner block writes the .lib line"
+  # The Makefile refuses to run outside a nix shell; it only checks that the variable is set.
+  if IN_NIX_SHELL="${IN_NIX_SHELL:-impure}" make -s -C "$BLK/build/schematic" update-pdk > "$OUT/log/update-pdk" 2>&1; then
+    ok "make update-pdk: $(grep -o 'PDK: .*' "$OUT/log/update-pdk")"
+  else
+    bad "make update-pdk failed: $(tail -2 "$OUT/log/update-pdk")"
+  fi
+  for tb in $TBS; do
+    ( cd "$BLK/build/schematic" &&
+      "$XSCHEM" -n -s -q -x -r -o "$OUT/netlist-template" "$TESTS/$tb.sch" > "$OUT/log/xschem_template_$tb" 2>&1 )
+    netlist_ok "$OUT/netlist-template/$tb.spice" "$OUT/log/xschem_template_$tb" "template: netlisted $tb.sch"
+  done
+  if grep -q -E '^\.lib ".*/asap7\.lib" tt$' "$OUT/netlist-template/test_inv.spice" 2>/dev/null; then
+    ok "template: corner block writes the .lib line"
+  else
+    bad "template: no '.lib \"…/asap7.lib\" tt' line in test_inv.spice"
+  fi
+  SETS="template"
 else
-  bad "corner block: no '.lib \"…/asap7.lib\" tt' line in test_inv.spice"
+  echo "3. Template integration: skipped (--no-template)"
 fi
 
-echo "4. Xschem netlists against the hand-written decks"
-sim "$OUT/netlist/test_nmos.spice" "$OUT/log/tb_nmos"
-sim "$OUT/netlist/test_pmos.spice" "$OUT/log/tb_pmos"
-for f in slvt lvt rvt sram; do
-  compare "test_nmos id_$f" "$(value id_$f "$OUT/log/tb_nmos")" "$(value n_$f "$OUT/log/deck_idsat")" $MATCH_TOL
-  compare "test_pmos id_$f" "$(value id_$f "$OUT/log/tb_pmos")" "$(value p_$f "$OUT/log/deck_idsat")" $MATCH_TOL
+echo "4. Standalone Xschem (your own xschemrc sources OSNAP7's; no PDK variables)"
+SA="$OUT/standalone"
+mkdir -p "$SA/home/.xschem" "$SA/run" "$SA/my_symbols" "$OUT/netlist-standalone"
+cat > "$SA/home/.xschem/xschemrc" <<EOF
+# A user's own setting, made before OSNAP7's file is sourced: it must survive.
+append XSCHEM_LIBRARY_PATH :$SA/my_symbols
+source $XSCHEM_DIR/xschemrc
+puts stderr "OSNAP7-LIBRARY-PATH: \$XSCHEM_LIBRARY_PATH"
+EOF
+standalone_xschem() { ( cd "$SA/run" && env -u PDK -u PDK_ROOT -u ASAP7_MODELS HOME="$SA/home" "$XSCHEM" "$@" ); }
+for tb in $TBS; do
+  standalone_xschem -n -s -q -x -r -o "$OUT/netlist-standalone" "$TESTS/$tb.sch" > "$OUT/log/xschem_standalone_$tb" 2>&1
+  netlist_ok "$OUT/netlist-standalone/$tb.spice" "$OUT/log/xschem_standalone_$tb" "standalone: netlisted $tb.sch"
 done
-sim "$OUT/netlist/test_inv.spice" "$OUT/log/tb_inv"
-for k in tphl tplh; do
-  compare "test_inv $k" "$(value $k "$OUT/log/tb_inv")" "$(value $k "$OUT/log/deck_inv")" $MATCH_TOL
-done
-if [ -s "$OUT/netlist/test_inv.raw" ]; then
-  ok "test_inv wrote test_inv.raw next to its netlist (for Xschem's waveform viewer)"
+libpath="$(grep -m 1 '^OSNAP7-LIBRARY-PATH:' "$OUT/log/xschem_standalone_test_inv")"
+if [[ "$libpath" == *":$SA/my_symbols:"* && "$libpath" == *"xschem_library/devices"* && "$libpath" == *":$XSCHEM_DIR"* ]]; then
+  ok "standalone: Xschem's default path and the user's own entry are kept, OSNAP7's directory is added"
 else
-  bad "test_inv did not write test_inv.raw next to its netlist"
+  bad "standalone: library path lost entries: ${libpath:-no path printed}"
 fi
-for c in tt ff ss; do
-  sim "$OUT/netlist/test_ringosc.spice" "$OUT/log/tb_ringosc_$c" $c
-  compare "test_ringosc $c f_ghz" "$(value f_ghz "$OUT/log/tb_ringosc_$c")" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" $MATCH_TOL
+SETS="$SETS standalone"
+
+echo "5. Xschem netlists against the hand-written decks"
+for set in $SETS; do
+  dir="$OUT/netlist-$set"
+  sim "$dir" "$dir/test_nmos.spice" "$OUT/log/${set}_nmos"
+  sim "$dir" "$dir/test_pmos.spice" "$OUT/log/${set}_pmos"
+  for f in slvt lvt rvt sram; do
+    compare "$set test_nmos id_$f" "$(value id_$f "$OUT/log/${set}_nmos")" "$(value n_$f "$OUT/log/deck_idsat")" $MATCH_TOL
+    compare "$set test_pmos id_$f" "$(value id_$f "$OUT/log/${set}_pmos")" "$(value p_$f "$OUT/log/deck_idsat")" $MATCH_TOL
+  done
+  sim "$dir" "$dir/test_inv.spice" "$OUT/log/${set}_inv"
+  for k in tphl tplh; do
+    compare "$set test_inv $k" "$(value $k "$OUT/log/${set}_inv")" "$(value $k "$OUT/log/deck_inv")" $MATCH_TOL
+  done
+  if [ -s "$dir/test_inv.raw" ]; then
+    ok "$set test_inv wrote test_inv.raw next to its netlist (for Xschem's waveform viewer)"
+  else
+    bad "$set test_inv did not write test_inv.raw next to its netlist"
+  fi
+  for c in tt ff ss; do
+    sim "$dir" "$dir/test_ringosc.spice" "$OUT/log/${set}_ringosc_$c" $c
+    compare "$set test_ringosc $c f_ghz" "$(value f_ghz "$OUT/log/${set}_ringosc_$c")" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" $MATCH_TOL
+  done
 done
 
-echo "5. Corner ordering"
-for src in deck tb; do
+echo "6. Corner ordering"
+for src in deck $SETS; do
   ff=$(value f_ghz "$OUT/log/${src}_ringosc_ff"); tt=$(value f_ghz "$OUT/log/${src}_ringosc_tt"); ss=$(value f_ghz "$OUT/log/${src}_ringosc_ss")
   if awk -v a="$ff" -v b="$tt" -v c="$ss" 'BEGIN { exit !(a != "" && b != "" && c != "" && a > b && b > c) }'; then
     ok "$src ring oscillator: ff $ff > tt $tt > ss $ss GHz"
@@ -180,11 +227,11 @@ for src in deck tb; do
 done
 
 if [ $RENDER -eq 1 ]; then
-  echo "6. Render (visual check)"
+  echo "7. Render (visual check)"
   mkdir -p "$OUT/img"
-  for f in "$TESTS"/*.sch "$TESTS"/../asap7/*.sym; do
+  for f in "$TESTS"/*.sch "$XSCHEM_DIR"/asap7/*.sym; do
     name="$(basename "${f%.*}")"
-    ( cd "$BLK/build/schematic" && "$XSCHEM" -q -x -r --svg --plotfile "$OUT/img/$name.svg" "$f" > /dev/null 2>&1 )
+    standalone_xschem -q -x -r --svg --plotfile "$OUT/img/$name.svg" "$f" > /dev/null 2>&1
     if command -v "$INKSCAPE" >/dev/null 2>&1; then
       "$INKSCAPE" --export-type=png --export-width=1600 --export-filename="$OUT/img/$name.png" "$OUT/img/$name.svg" > /dev/null 2>&1
     fi

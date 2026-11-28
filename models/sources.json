@@ -1,0 +1,67 @@
+{
+  "_about": "Every pinned input of the ASAP7 model build, shared by nix/models.nix and models/build.py. Files are fetched from raw.githubusercontent.com/<repo>/<rev>/<dir><file> and checked against these SHA-256 hashes. To update, change rev/hashes here, rebuild, and run scripts/verify.sh.",
+  "nixpkgs": {
+    "_about": "Nix route only: provides OpenVAF-Reloaded (`openvaf`, only in nixos-unstable), Python and a C compiler.",
+    "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+    "sha256": "0fm3lxj743j3ksdhs31lb2sn9bkix3kvam2qb4hc8ipr2yzmbxbz"
+  },
+  "asap7": {
+    "_about": "ASAP7 PDK r1p7 (BSD-3-Clause): license and HSPICE model cards.",
+    "repo": "The-OpenROAD-Project/asap7_pdk_r1p7",
+    "rev": "58d72c9d291e186a77468586ab0c43d8a21eda6a",
+    "dir": "",
+    "files": {
+      "LICENSE": "df0c04b7633a00c037310e9b7ee66d77edeb9c5be23879a3bad449f5bec140f6",
+      "models/hspice/7nm_TT_160803.pm": "684708eec0f7d5960be1df6a045de811c8dd2d6b0e1ed7d0f805a3f697f262fc",
+      "models/hspice/7nm_FF_160803.pm": "cdb1f67e81cbfb49cd9f570c276dcdbab860cd1f06deb1878d0e1137911c5b56",
+      "models/hspice/7nm_SS_160803.pm": "ae06193a1a31e72d759a852dabda5b4c02b631068a34a02731e7285fa7e7b302"
+    }
+  },
+  "bsimcmg": {
+    "_about": "BSIM-CMG 111.0.0 Verilog-A (UC Berkeley, ECL-2.0) from OpenVAF-Reloaded's source tree, tag v24.0.1mob.",
+    "repo": "OpenVAF/OpenVAF-Reloaded",
+    "rev": "6a93e9500c07830d1e8a19abdeda8f447f935556",
+    "dir": "integration_tests/BSIMCMG/",
+    "files": {
+      "bsimcmg.va": "befbba29779f29f2eef5f222f310d6987c19d1ec0224fd9bcd69e95936c4a96e",
+      "bsimcmg_body.include": "0f8072f7783560f483fd5c0246dbb7120e809f940d0eac253185f5e66cba93f9",
+      "bsimcmg_checking.include": "82b0e2c103abc3cd4882fcfd833b84b67e8137bbbb123435b64788a529e5e544",
+      "bsimcmg_initialization.include": "cb7720215c4af2bb2ea50690ecae079c46323493cbf7c7df81fcae16b8ff7329",
+      "bsimcmg_macros.include": "b11b8f0912bbd30f311886f511027bf57c5b714420e52228d888a840db11c00d",
+      "bsimcmg_noise.include": "5841bfd69250cc4e145056daa2fbb6fae50aaf8d1fde64874026562e834986be",
+      "bsimcmg_parameters.include": "6ffaf972b02e943ad420533d49bac61bf07d743cfe3763f322dbd271472fd63c",
+      "bsimcmg_variables.include": "f2b734b3da20d86bd50d2f1c6d99b30c6af7d7634952cf0fd6d95d05ac449b2d",
+      "LICENSE.txt": "b7c08127d3ae1bb645499d75d557443d3f9320da684862d4eb5c97d01eaf20e8",
+      "NOTICE.txt": "0ea725b5a4671d6b47f01e9a9cf4e371bd3bd0b586f415a6b8ac6209e1f29e73"
+    }
+  },
+  "openvaf": {
+    "_about": "No-Nix route: official OpenVAF-Reloaded release binaries; the same version nixpkgs packages for the Nix route.",
+    "version": "v24.0.1mob",
+    "releases": {
+      "linux-x86_64": {
+        "url": "https://github.com/OpenVAF/OpenVAF-Reloaded/releases/download/v24.0.1mob/openvaf-r-v24.0.1mob-linux-x86_64.tar.gz",
+        "sha256": "3297e32f68becf5e0d4709d7f731d7d26f87f88dc136041334677d3ab36279e3"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/OpenVAF/OpenVAF-Reloaded/releases/download/v24.0.1mob/openvaf-r-v24.0.1mob-macos-aarch64.tar.gz",
+        "sha256": "b59a6d7ffba0cdc2e3d3d27edb62d686cde72e7fbe9931f7bed6a4538c15e85e"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/OpenVAF/OpenVAF-Reloaded/releases/download/v24.0.1mob/openvaf-r-v24.0.1mob-macos-x86_64.tar.gz",
+        "sha256": "1635e728a81830326c06d4f81e96f2a8943e661b906d4046084c35ff7595f41e"
+      }
+    }
+  },
+  "prebuilt": {
+    "_about": "Linux route of models/build.py: models built by nix/models.nix and published by models/package.py as GitHub release assets, because OpenVAF's Linux release needs a system-wide LLVM 21. Download URL: https://github.com/<repo>/releases/download/<tag>/<file>. Must be rebuilt and re-released whenever the pins above or models/asap7_models.py change (build.py checks this).",
+    "repo": "sunezh/OSNAP7",
+    "tag": "v0.1.0",
+    "assets": {
+      "linux-x86_64": {
+        "file": "osnap7-asap7-models-linux-x86_64.tar.gz",
+        "sha256": "bf95ff8cb9d5ac04b98fda99f7fef2b36901705488aead86a9e7519b595978aa"
+      }
+    }
+  }
+}
