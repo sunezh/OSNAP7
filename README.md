@@ -202,13 +202,13 @@ Task codes are stable; refer to them in issues, branches and commits (e.g. `MOD-
 
 | Code | Task | Details |
 |---|---|---|
-| PRJ-1 | License | Choose a license for OSNAP7's own files. |
+| PRJ-1 | License (**done**) | OSNAP7's own files are Apache-2.0 (see Credits and licenses). |
 
 ## Credits and licenses
 
 - **ASAP7 PDK:** L.T. Clark et al., Arizona State University and ARM. BSD-3-Clause. Fetched from GitHub at build time, not stored here.
 - **ASAP7 paper** (the source of the reference values): L.T. Clark et al., *Microelectronics Journal* 53 (2016) 105–115. It is paywalled at the publisher, but a copy ships in the PDK repository as `docs/mej_paper_asap7.pdf`.
-- **BSIM-CMG Verilog-A:** UC Berkeley. ECL-2.0. Taken from OpenVAF-Reloaded's source tree, patched to 4 terminals (with a modification notice) and compiled by Nix or `build.py`, not stored in this repository. The prebuilt Linux package published as an OSNAP7 release asset contains the compiled model with these license texts. The license texts are copied into the model build's `licenses/` folder.
-- **Transistor symbol drawings:** adapted from [xschem_sky130](https://github.com/StefanSchippers/xschem_sky130), © 2021 Stefan Frederik Schippers, Apache-2.0. The notice is kept in every generated symbol.
+- **BSIM-CMG Verilog-A:** UC Berkeley. ECL-2.0. Taken from OpenVAF-Reloaded's source tree, patched to 4 terminals (with a modification notice) and compiled by Nix or `build.py`, not stored in this repository. The prebuilt Linux package published as an OSNAP7 release asset contains the compiled model with these license texts. The license texts are copied into the model build's `licenses/` folder. `models/asap7_models.py` quotes five lines of BSIM-CMG source (the warning its patch removes) under the same license.
+- **Transistor symbol drawings:** adapted from [xschem_sky130](https://github.com/StefanSchippers/xschem_sky130), © 2021 Stefan Frederik Schippers, Apache-2.0. Every generated symbol keeps the original notice and says how OSNAP7 modified it.
 - **OpenVAF-Reloaded (`openvaf-r`, from nixpkgs or its official release binaries):** GPL-3.0-or-later. Used as a build tool only.
-- **OSNAP7's own files:** no license chosen yet.
+- **OSNAP7's own files:** Apache-2.0 (see [LICENSE](LICENSE)), Copyright 2026 OSNAP7 contributors. The third-party parts listed above keep their own licenses.

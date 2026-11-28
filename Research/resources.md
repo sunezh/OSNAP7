@@ -171,7 +171,7 @@ Recommendation: **A**.
 - **Default `nfin`:** 1 (minimum device), changed per instance.
 - **Operating-point annotation** (gm/Id/Vth shown on the symbol after a run): ngspice exposes the values (§3), but Xschem's back-annotation needs the device paths and saved vectors. Optional extra.
 - **3-terminal variants** (bulk as a property, like sky130's `nfet3_*`): convenience only. Optional extra.
-- **OSNAP7's own license:** not set. The adapted drawings are Apache-2.0 and need attribution kept.
+- **OSNAP7's own license:** Apache-2.0 (see section 12). The adapted drawings are Apache-2.0 and need attribution kept.
 - **Untested during research:** loading the OSDI twice (later verified: the first corner wins); Xschem GUI interaction (left to a manual check).
 
 ## 10. Building the models from original sources (MOD-3)
@@ -248,3 +248,21 @@ Target users already have Xschem and ngspice installed and use their own workflo
 - **`env.sh` works in bash and zsh**, and uses whichever model route is present.
 - **ngspice cannot use model paths that contain spaces**, even quoted, so OSNAP7 must live in a path without spaces. `env.sh`, `build.py` and `asap7_models.py lib` check for this.
 
+
+## 12. License for OSNAP7's own files (PRJ-1)
+
+The chosen license is Apache-2.0. This section checks that it fits everything in the repository and everything OSNAP7 builds or publishes.
+
+| Content | Origin | Its license | Fit with Apache-2.0 |
+|---|---|---|---|
+| Scripts, `env.sh`, `xschemrc`, Nix file, test schematics, decks, documentation | Written for OSNAP7 | Apache-2.0 | Covered directly. |
+| Transistor symbol drawings | Adapted from xschem_sky130 | Apache-2.0 | Same license. Section 4(b) requires modified files to say they were changed; every generated symbol carries the original copyright line, the license line and a "Modified for OSNAP7" note. xschem_sky130 has no NOTICE file, so Section 4(d) adds nothing. |
+| Five lines of BSIM-CMG source inside the converter | BSIM-CMG 111.0.0 (the `$port_connected(t)` warning, used as the search text that the patch removes) | ECL-2.0 | ECL-2.0 is Apache-2.0 with a narrower patent grant and is compatible. The excerpt is tiny and functional; crediting it in the README is enough. |
+| ASAP7 cards, BSIM-CMG model, compiled `bsimcmg.osdi` | Fetched at build time; also inside the prebuilt release package | BSD-3-Clause, ECL-2.0 | Not stored in the repository. The release package carries their license texts. OSNAP7's license covers only its own files. |
+| OpenVAF-Reloaded | Build tool | GPL-3.0-or-later | Output of a compiler is not covered by the compiler's license, so the GPL does not reach the models or OSNAP7. |
+
+Practical points:
+- **The LICENSE file is the unmodified official text**, including its appendix. The copyright line belongs in the README or file headers, not inside the license text.
+- **Per-file headers are optional.** A root `LICENSE` and a statement in the README are common practice and enough for a small repository.
+- **No NOTICE file.** Under Section 4(d), a NOTICE file binds everyone who redistributes the work, so it is only worth adding when there are attributions that must travel with copies. The README credits already serve that purpose.
+- **Editing `models/asap7_models.py` invalidates published prebuilt packages.** `build.py` compares a package's recorded inputs, which include the converter's SHA-256, with the current files. A license header there would make `build.py` refuse the existing release until a new package is published.
