@@ -4,3 +4,5 @@
 /build/
 # Private project notes (instructions, plan, issues log)
 /notes/
+# Python bytecode (written when models/package.py imports models/build.py)
+__pycache__/
