@@ -85,6 +85,7 @@ source OSNAP7/env.sh
 **Natively:** 
 With your own ngspice and Xschem: follow [Standalone use](#standalone-use-without-the-template), with either Nix or `build.py`.
 - ngspice 44 or newer with OSDI support (Homebrew's ngspice works).
+- If your ngspice is built with OpenMP, as nixpkgs' is, put `set num_threads=1` in `~/.spiceinit`. Such builds start 8 threads and split every solver step of the ASAP7 devices over them. On macOS that makes small circuits about 20 to 40 times slower on an idle machine, and hundreds of times slower on a busy or small one, such as a CI runner. Homebrew's ngspice has no OpenMP.
 - Xschem 3.x built against an X11 Tk, plus XQuartz for its GUI. Homebrew has no Xschem; MacPorts' works.
 - `env.sh` works in zsh, the default shell, and in bash. `scripts/verify.sh` runs with macOS's own bash 3.2.
 
@@ -182,7 +183,9 @@ Options:
 - `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM, 16 on x86-64), for machines without Xschem.
 - `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
-- `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS). On CI's macOS runners, this ngspice takes about 100 s for each transient deck that Homebrew's ngspice runs in under a second, with the same results. The cause is still unknown, so on a Mac prefer Homebrew's ngspice for your own simulations.
+- `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS). On macOS this ngspice is slow with its default thread count; see [macOS](#macos).
+
+The script runs ngspice with its own init file (`set num_threads=1`), so your `~/.spiceinit` does not affect the checks.
 
 **Continuous integration** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the script on every push and pull request, and weekly, on clean GitHub machines:
 

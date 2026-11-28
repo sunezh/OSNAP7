@@ -196,6 +196,33 @@ Xschem's headless netlisting (`-x`, no window) needs no X server, as the measure
 
   The macOS task covers both.
 
+### nixpkgs' ngspice on macOS: OpenMP threads
+
+On CI's macOS runners (Apple Silicon, 3 vCPUs), nixpkgs' ngspice 45 takes about 100 s for each transient deck that Homebrew's ngspice 47 runs in under a second, with identical results. Measured on an M1 (8 cores, 2026-11-28):
+
+| ngspice | `inv.sp` (transient) | `idsat.sp` (DC) |
+|---|---|---|
+| nixpkgs 45, default (8 threads) | 0.9–1.6 s (3.7–8.4 s CPU time) | 0.04 s |
+| nixpkgs 45, `set num_threads=1` | 0.04 s | 0.04 s |
+| Homebrew 47 | 0.04–0.06 s | 0.04 s |
+| nixpkgs 45, default, 6 of 8 cores kept busy | 58.7 s | – |
+| nixpkgs 45, `set num_threads=1`, 6 of 8 cores kept busy | 0.05 s | – |
+
+The busy-core case reproduces CI's slowdown. All runs give the same delays, to every printed digit.
+
+- **Cause:**
+  - nixpkgs builds ngspice with OpenMP on both systems: LLVM's `libomp` on macOS (an explicit build input), and GCC's `libgomp` on Linux. Homebrew's ngspice links no OpenMP runtime.
+  - With OpenMP compiled in, ngspice's startup script (`spinit`) sets `set num_threads=8`.
+  - ngspice's loader for OSDI devices (`OSDIload`) opens a parallel region on every Newton iteration (`__kmpc_fork_call` in a profile). With a few BSIM-CMG instances, the work per region is tiny. Most of the time goes to `libomp`'s waiting and task stealing: in one profile, only about 2% of the samples were inside `bsimcmg.osdi`.
+  - When fewer cores are free than there are threads, as on a 3-vCPU virtual machine, each region also waits for descheduled threads.
+  - On Linux, the same 8 threads with `libgomp` are fast: the whole `verify.sh` takes about 10 s there.
+- **What does not help:**
+  - `OMP_NUM_THREADS=1`, because ngspice sets the thread count itself from `num_threads`, after the environment is read. `KMP_BLOCKTIME=0` doesn't help either.
+  - `OMP_WAIT_POLICY=passive` only roughly halves the time.
+  - `ngspice -D num_threads=1` has no effect, because `spinit` runs afterwards and sets 8.
+- **What helps:** `set num_threads=1` in a `.spiceinit` file. ngspice reads one such file after `spinit`. It takes the first it finds in `$SPICE_USERINIT_DIR`, then the current directory, then the home directory. ngspice 45 and 47 both honour `SPICE_USERINIT_DIR`. With it, `verify.sh --no-xschem` on the M1 drops from 4 s to under 1 s.
+- **Large circuits:** whether more threads speed up ASAP7 circuits with many devices was not measured.
+
 ## 9. Open points carried into the plans
 
 - Where the project file lives and what it is called (§3).

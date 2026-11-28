@@ -27,6 +27,7 @@
 # Environment: TT_FLOWS, a TinyTapeout_Flows clone to test against; if unset, the template is
 # cloned from GitHub into build/TinyTapeout_Flows on first use (needs network once).
 # XSCHEM, NGSPICE, INKSCAPE (default: from PATH).
+# ngspice runs with this script's own init file (one OpenMP thread), not ~/.spiceinit.
 set -uo pipefail
 
 OSNAP7="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -55,7 +56,13 @@ TESTS="$XSCHEM_DIR/asap7_tests"
 DECKS="$OSNAP7/scripts/decks"
 OUT="$OSNAP7/build/verify"
 rm -rf "$OUT"
-mkdir -p "$OUT/log"
+mkdir -p "$OUT/log" "$OUT/spiceinit"
+# ngspice reads one user init file after its own startup script: use this one, so that a
+# personal ~/.spiceinit cannot change the results. One thread: builds with OpenMP (such as
+# nixpkgs') start 8, and on every solver step they split the few OSDI devices of these
+# small circuits over them. On macOS that is many times slower; the results are the same.
+echo "set num_threads=1" > "$OUT/spiceinit/.spiceinit"
+export SPICE_USERINIT_DIR="$OUT/spiceinit"
 
 # Reference values: hand-written decks, TT, 25 C, l=20n (ASAP7's fixed gate length),
 # generic OSDI, ngspice-45. l=20n because ASAP7's own device cells fix it there.
