@@ -147,7 +147,8 @@ Background research and design decisions: [Research/resources.md](Research/resou
 
 **Models**
 - Leakage accuracy: off-currents differ from the paper by up to 5×, mostly from gate-induced drain leakage. Comparing against BSIM-CMG 107, the version the cards were made for, would show whether the newer model is the cause.
-- Upstream fix: add `--target_cpu generic` to EDA-Packaged's own ASAP7 build. Its cached model would then work on every CPU, and OSNAP7 could drop its local compile.
+- Passive components: ASAP7 has no resistor or capacitor devices, so derive models from its layer descriptions. Candidates are metal resistors and metal-oxide-metal (MOM) capacitors in the BEOL stack (M1–M9), and MOS capacitors from the existing FinFETs. The public material gives geometry (the paper lists metal widths, pitches and aspect ratios) but no ohms per square or farads per area. Those have to be estimated from assumed copper resistivity at these line widths and a dielectric constant. OpenROAD-flow-scripts' ASAP7 platform publishes per-layer resistance and capacitance for routing, which could provide or cross-check the numbers. The results would be estimates, not foundry data.
+- Independence from EDA-Packaged: fetch the inputs from their original sources instead of a third-party repository. That means the ASAP7 model cards from `asap7_pdk_r1p7`, the BSIM-CMG Verilog-A, and OpenVAF-reloaded from its own repository. OSNAP7 would then do the card conversion for BSIM-CMG 111 itself (about 100 lines) and package OpenVAF. The cost: no prebuilt cache, so OpenVAF compiles from source on first use unless OSNAP7 publishes its own cache.
 
 **Environment and tooling**
 - Template integration: let TinyTapeout_Flows select the PDK itself, for example `./env.sh analog asap7` or `PDK=asap7` in a project's config. Its shell would then fetch OSNAP7 and select ASAP7 on entry, so `source env.sh` is no longer needed after every `./env.sh`.
