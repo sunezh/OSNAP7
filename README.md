@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/sunezh/OSNAP7/actions/workflows/ci.yml/badge.svg)](https://github.com/sunezh/OSNAP7/actions/workflows/ci.yml)
 
-[ASAP7](https://github.com/The-OpenROAD-Project/asap7_pdk_r1p7) is a 7 nm predictive FinFET PDK from ASU and ARM. OSNAP7 packages it for schematic work in **Xschem**, simulated with **ngspice**. It fits the UW-ASIC [TinyTapeout_Flows](https://github.com/UW-ASIC/TinyTapeout_Flows) template without changing it, and also works without the template ([Standalone use](#standalone-use-without-the-template)), on Linux and on macOS ([macOS](#macos)).
+[ASAP7](https://github.com/The-OpenROAD-Project/asap7_pdk_r1p7) is a 7 nm predictive FinFET PDK from ASU and ARM. OSNAP7 packages it for schematic work in **Xschem**, simulated with **ngspice**. A UW-ASIC [TinyTapeout_Flows](https://github.com/UW-ASIC/TinyTapeout_Flows) project selects it with one line (`PDK=asap7`), and the template's shell fetches it itself. It also works without the template ([Standalone use](#standalone-use-without-the-template)), on Linux and on macOS ([macOS](#macos)).
 
 What you get:
 - 8 transistor symbols;
 - a corner block (tt / ff / ss);
 - example testbenches;
-- device models that run on any x86-64 CPU and on Apple Silicon, built with Nix or installed without it;
+- device models for x86-64 and ARM Linux and for Apple Silicon, built with Nix or installed without it;
 - a script that checks everything headlessly.
 
 ## Quick start
@@ -16,23 +16,33 @@ What you get:
 ### In a TinyTapeout_Flows project
 
 ```bash
-./env.sh                                  # the template shell, sky130 as usual
-source /path/to/OSNAP7/env.sh             # this shell now uses ASAP7
+echo "PDK=asap7" > project.cfg     # once, at the project root; commit it with the project
+./env.sh                           # the template shell, now with ASAP7
 cd analog/<block>/build/schematic
 make schematic
 ```
-Note: the above must be done everytime you re-enter the nix shell.
+- **The shell fetches OSNAP7 itself:** the release pinned in `.flows/env/osnap7.nix`, with its prebuilt models. That takes seconds, and only the first time needs network access. No OSNAP7 clone is needed, on macOS either.
+- **For one run without the file:** `./env.sh analog asap7`. Going back to sky130: remove the line, or run `./env.sh analog sky130A`. sky130 stays installed either way.
+- **Analog only:** a mixed project gets a warning, because its digital targets need sky130, and a digital-only project is refused.
+
+**Older project copies** (without `.flows/env/osnap7.nix`) have two options:
+- **Copy the template's ASAP7 support into the project:** the new `.flows/env/osnap7.nix`, plus the changes to `.flows/env/shell.nix`, `env.sh`, `.flows/env/mac_shell.sh` and `.flows/env/Dockerfile`.
+- **Use OSNAP7's own `env.sh`** after every `./env.sh`. On macOS, see [macOS](#macos) first.
+  ```bash
+  ./env.sh                                  # the template shell, sky130 as usual
+  source /path/to/OSNAP7/env.sh             # this shell now uses ASAP7
+  ```
 
 In Xschem:
 1. Place transistors from `asap7/` with **Shift+I** (or **Insert**), e.g. `asap7/nmos_rvt.sym`.
 2. Put exactly one `asap7/corner.sym` at the top level of every testbench. It loads the models and selects the corner. With two, ngspice silently uses the first.
 3. Netlist, then Simulate.
 
-Notes on `env.sh`:
+Notes on OSNAP7's `env.sh` (older template copies, and standalone use):
 - **Requires ngspice 44 or newer.** The template shell provides 45. A distribution's older ngspice (e.g. `/usr/bin/ngspice`, version 42) can't load the models, and `env.sh` warns if that's the one on PATH.
 - **bash or zsh.** It must be *sourced*, not executed.
 - **First run** (with Nix) builds the models in about a minute: it downloads a pinned nixpkgs, the ASAP7 repository and a prebuilt OpenVAF, then compiles the model (about 5 s). After that it only checks the build (about 2 s). Only the first run needs network access.
-- **Re-run after every `./env.sh`.** The template shell sets `PDK=sky130A` each time it starts. Leaving and re-entering the template shell is also how you switch back to sky130.
+- **Re-run after every `./env.sh`.** A template shell without ASAP7 support sets `PDK=sky130A` each time it starts. Leaving and re-entering the template shell is also how you switch back to sky130.
 - **Without the template, or without Nix:** see [Standalone use](#standalone-use-without-the-template).
 - **On macOS** the template shell is a Linux container that only sees the project folder: see [macOS](#macos).
 
@@ -67,6 +77,9 @@ Tested on Apple Silicon (M1, macOS 15) in both setups below. Intel Macs are unte
 
 **In a TinyTapeout_Flows project:** 
 On macOS the template's `./env.sh` runs the template's Linux (x86-64) environment in a Docker container, which sees only the project folder.
+- **A template copy with ASAP7 support** needs nothing extra: `PDK=asap7` in `project.cfg`, as in the [Quick start](#in-a-tinytapeout_flows-project). The container fetches OSNAP7 and its prebuilt Linux models itself on each start, in seconds.
+  - The first `./env.sh` after updating the template rebuilds the Docker image once. Any change to the template's `.nix` files does that.
+- **An older template copy** needs OSNAP7 cloned into the project:
 
 ```bash
 # One time setup
@@ -171,16 +184,17 @@ scripts/verify.sh            # add --render for SVG/PNG images of every testbenc
 python3 scripts/paper_check.py   # compares all 8 devices with the ASAP7 paper's device tables
 ```
 
-The script runs headless and prints PASS/FAIL per check: 58 checks on x86-64, and 57 on ARM, where the AVX-512 check does not apply (fewer with `--no-template`). It needs bash 3.2 or newer. It checks:
+The script runs headless and prints PASS/FAIL per check. It runs 67 checks on x86-64 and 66 on ARM, where the AVX-512 check does not apply. Without Nix it runs 58 and 57, and fewer with `--no-template`. It needs bash 3.2 or newer. It checks:
 - the models (Nix build or `build.py` install), including `env.sh`'s check that a `build.py` install is for this platform and location;
 - the hand-written decks against known values;
 - a throwaway block built from the template's own schematic files (`make update-pdk` plus netlisting, the same way `make schematic` loads them);
 - a standalone setup: a throwaway home folder whose own `xschemrc` sources OSNAP7's, with no PDK variables set;
-- that every Xschem netlist simulates identically to its hand-written deck at tt, ff and ss.
+- that every Xschem netlist simulates identically to its hand-written deck at tt, ff and ss;
+- with Nix, the PDK tree the template's shell uses (`nix/pdk.nix`): it must have the same models, and the template block must netlist and simulate with it.
 
 Options:
 - `--no-template` skips the template check, for machines without the template or network.
-- `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM, 16 on x86-64), for machines without Xschem.
+- `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM and 16 on x86-64, one more each with Nix), for machines without Xschem.
 - `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
 - `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS). On macOS this ngspice is slow with its default thread count; see [macOS](#macos).
@@ -206,11 +220,12 @@ Each Nix job also builds that platform's release package and compares it with th
 | `models/sources.json` | Every pinned input, shared by both build routes: the 14 ASAP7 and BSIM-CMG source files with their SHA-256, the nixpkgs revision, OpenVAF-Reloaded's release binaries, and the prebuilt model packages. |
 | `models/asap7_models.py` | Makes BSIM-CMG a 4-terminal device named `bsimcmg`, converts the ASAP7 HSPICE cards (BSIM-CMG 107) for it, and writes `asap7.lib`. Stops the build if the upstream text it edits ever changes. |
 | `nix/models.nix` | The Nix route. Builds the models from the pinned files with OpenVAF-Reloaded from nixpkgs (prebuilt on cache.nixos.org), compiling `bsimcmg.osdi` with `--target_cpu generic` so it runs on any CPU of its architecture. `asap7.lib`'s sections load that OSDI themselves. |
-| `models/build.py` | The route without Nix. Installs the prebuilt models on Linux x86-64 and Apple Silicon. On Intel Macs, or with `--compile`, it compiles them with OpenVAF-Reloaded's official release; on macOS it first re-signs that release's libraries, whose published signatures are invalid. OpenVAF's Linux release isn't used by default because it needs a system-wide LLVM 21. |
+| `models/build.py` | The route without Nix. Installs the prebuilt models on Linux (x86-64 and ARM) and Apple Silicon. On Intel Macs, or with `--compile`, it compiles them with OpenVAF-Reloaded's official release; on macOS it first re-signs that release's libraries, whose published signatures are invalid. OpenVAF's Linux release isn't used by default because it needs a system-wide LLVM 21. |
 | `models/package.py` | For maintainers and CI: packs the Nix-built models into a reproducible release asset for `build.py` (one per platform), recording the inputs they were built from. `--check` compares a package with the pinned one; `--assets DIR` prints the `"assets"` block for `sources.json`. |
 | `nix/tools.nix` | The reference tools (Xschem and ngspice) from the pinned nixpkgs, for CI and local checks, plus the Python that CI packs releases with (an archive's SHA-256 depends on the Python that compresses it). |
 | `.github/workflows/ci.yml` | Continuous integration (see [Checking an installation](#checking-an-installation)) and the release packages. |
-| `env.sh` | Uses the models `build.py` installed if present, after checking they were installed for this platform and location; otherwise builds them with Nix into the link `pdk/asap7/libs.tech/ngspice`, which keeps them safe from Nix garbage collection. Exports `PDK_ROOT`, `PDK=asap7` and `ASAP7_MODELS`. Works in bash and zsh. |
+| `nix/pdk.nix` | The complete PDK tree (`asap7/libs.tech/xschem` and `ngspice`) that TinyTapeout_Flows' shell points `PDK_ROOT` at. The template pins an OSNAP7 release and imports this file. It uses the prebuilt package for the system (installed by `build.py --package`), otherwise `nix/models.nix`. |
+| `env.sh` | For older template copies and standalone use. Uses the models `build.py` installed if present, after checking they were installed for this platform and location; otherwise builds them with Nix into the link `pdk/asap7/libs.tech/ngspice`, which keeps them safe from Nix garbage collection. Exports `PDK_ROOT`, `PDK=asap7` and `ASAP7_MODELS`. Works in bash and zsh. |
 | `pdk/asap7/libs.tech/xschem/xschemrc` | Sourced by the template's xschemrc through `$PDK_ROOT/$PDK`, or by your own xschemrc. It only appends to the library path. |
 | `scripts/gen_symbols.py` | Generates the 8 transistor symbols. Change the script, not the `.sym` files. |
 | `scripts/verify.sh`, `scripts/paper_check.py`, `scripts/decks/` | Checks: the headless installation check; the comparison with the ASAP7 paper; the hand-written reference netlists. |
@@ -224,7 +239,7 @@ To update an input (maintainers):
 4. Replace `"assets"` under `"prebuilt"` in `models/sources.json` with that block, set `"tag"` to the new release tag (e.g. `v0.3.0`), commit, then push the commit and the tag.
 5. On the tag, CI builds every package again and checks that each matches `models/sources.json`. It then creates a **draft** release with the packages and a `SHA256SUMS` file. Review the draft and publish it.
 
-A release that changes no model input needs no new packages: keep `"prebuilt"` pointing at the older release.
+Every release pins its own tag in `"prebuilt"`, even when the models are unchanged. CI's tag check requires it, and the packages are then byte-identical to the previous release's. The template pins OSNAP7 releases in `.flows/env/osnap7.nix`: after a release, update its `version` and `sha256` there (`nix-prefetch-url --unpack https://github.com/sunezh/OSNAP7/archive/refs/tags/<tag>.tar.gz`).
 
 Background research and design decisions: [Research/resources.md](Research/resources.md).
 
@@ -252,7 +267,7 @@ Task codes are stable; refer to them in issues, branches and commits (e.g. `MOD-
 
 | Code | Task | Details |
 |---|---|---|
-| ENV-1 | Template integration | Let TinyTapeout_Flows select the PDK itself (e.g. `./env.sh analog asap7` or `PDK=asap7` in a project's config) and fetch OSNAP7, so `source env.sh` is no longer needed after every `./env.sh`. |
+| ENV-1 | Template integration (**done**) | A TinyTapeout_Flows project selects ASAP7 with `PDK=asap7` in `project.cfg` (or `./env.sh <type> asap7`), and the template's shell fetches a pinned OSNAP7 release itself (`nix/pdk.nix`), on Linux and in the macOS container. No `source env.sh` is needed (see the [Quick start](#in-a-tinytapeout_flows-project)). |
 | ENV-2 | Standalone use (**done**) | Works without the template, with or without Nix (see [Standalone use](#standalone-use-without-the-template)). Without Nix, `models/build.py` installs prebuilt models on Linux x86-64 and Apple Silicon (since ENV-3) and compiles them on Intel Macs. `verify.sh --no-template` checks a standalone setup. |
 | ENV-3 | macOS (**done**) | Works natively on Apple Silicon (prebuilt models from `build.py`, or Nix) and inside the template's Linux container (see [macOS](#macos)). Intel Macs are untested. |
 | ENV-4 | Continuous integration (**done**) | `scripts/verify.sh` runs on every push for Linux x86-64, ARM Linux and Apple Silicon, with Nix and without. CI builds the prebuilt packages of all three platforms and drafts releases (see [Checking an installation](#checking-an-installation) and How it works). |

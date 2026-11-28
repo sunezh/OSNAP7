@@ -54,14 +54,21 @@ jobs:
       - uses: cachix/install-nix-action@v32
       - name: Put the reference tools from the pinned nixpkgs on PATH
         run: echo "$(nix-build nix/tools.nix --no-out-link)/bin" >> "$GITHUB_PATH"
-      - name: Build the models with Nix and run verify.sh
-        run: bash -c 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
+      - name: Build the models with Nix
+        run: bash -c 'source ./env.sh'
       - name: Build the release package and compare it with models/sources.json
         run: |
           if ! python3 -B models/package.py --out dist --check; then
             if [ "$GITHUB_REF_TYPE" = tag ]; then exit 1; fi
             echo "::warning title=Prebuilt package ${{ matrix.platform }}::differs from the package models/sources.json pins, or none is pinned yet. A new release is needed; the packages job's summary has the assets block."
           fi
+          # nix/pdk.nix (verify.sh's check 7) downloads the pinned package with fetchurl,
+          # whose store path depends only on the file's hash. Adding this run's package puts
+          # it at that path, so the check works before the pinned release is published
+          # (on the release commit, and in the tag run that drafts the release).
+          nix-store --add-fixed sha256 dist/*.tar.gz
+      - name: Run verify.sh
+        run: bash -c 'source ./env.sh && scripts/verify.sh ${{ matrix.verify }}'
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.platform }}

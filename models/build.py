@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the OSNAP7 ASAP7 models without Nix.
 
-    python3 models/build.py [--out DIR] [--compile] [--package FILE]
+    python3 models/build.py [--out DIR] [--compile] [--package FILE] [--work DIR]
 
 For machines without Nix; with Nix installed, `source env.sh` builds the models itself.
 Needs Python 3.8+ and network access on the first run. Every download is checked against
@@ -19,6 +19,8 @@ Intel Mac      compiles the models like nix/models.nix, with the official OpenVA
                system-wide LLVM 21 (libLLVM.so.21.1), which is why OpenVAF's Linux release
                is not used by default.
 --package FILE installs a prebuilt package from a local file instead of downloading it.
+--work DIR     scratch folder (default build/models-work; removed afterwards), for runs where
+               the repository is read-only, such as inside a Nix build (nix/pdk.nix).
 
 Output, by default pdk/asap7/libs.tech/ngspice (where env.sh looks):
   bsimcmg.osdi  asap7.lib  cards/  licenses/  build-info.txt
@@ -269,6 +271,7 @@ def compile_models(pins: dict, key: str) -> Path:
 
 
 def main() -> None:
+    global WORK  # --work replaces the default scratch folder
     parser = argparse.ArgumentParser(description="Install the OSNAP7 ASAP7 models without Nix.")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
                         help=f"output folder (default: {DEFAULT_OUT.relative_to(ROOT)})")
@@ -276,8 +279,12 @@ def main() -> None:
                         help="compile instead of installing prebuilt models")
     parser.add_argument("--package", type=Path,
                         help="install this prebuilt package file instead of downloading it")
+    parser.add_argument("--work", type=Path,
+                        help=f"scratch folder (default: {WORK.relative_to(ROOT)})")
     args = parser.parse_args()
     out = args.out.expanduser().absolute()
+    if args.work:
+        WORK = args.work.expanduser().absolute()
 
     if any(c.isspace() for c in str(out)):
         fail(f"ngspice cannot use paths with spaces; put OSNAP7 (or --out) elsewhere: {out}")

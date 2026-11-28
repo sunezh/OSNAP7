@@ -231,6 +231,14 @@ The busy-core case reproduces CI's slowdown. All runs give the same delays, to e
 - Whether Intel Macs get a prebuilt package, made by `build.py` rather than Nix (§6).
 - Whether CI publishes releases itself or prepares drafts for a maintainer to publish (§8).
 
+## 10. Outcome of the template integration (ENV-1)
+
+- **A sky130 shell can stay byte-identical.** Shell-hook additions that are empty strings for the default PDK, appended to existing lines, leave the shell derivation of a sky130 project exactly as before. Comparing derivation paths (`nix-instantiate`) proves that no sky130 project changes.
+- **Project file.** A `PDK=<name>` line in `project.cfg`, read with `builtins.pathExists` and `builtins.readFile` relative to the shell file, works for every route that enters through the project's own `shell.nix`, the macOS container included. Spaces, comments and CRLF line endings are tolerated.
+- **Store-path text in outputs becomes a dependency.** If a build writes a store path (or just its hash, such as a file name taken from a store path) into its output, Nix's reference scanner makes that path a runtime dependency. A downloaded archive whose name was recorded in a text file stayed alive with every shell that used the models.
+- **Content-addressed downloads can be seeded.** `nix-store --add-fixed sha256 <file>` gives exactly the store path that `fetchurl` with the same name and SHA-256 produces. A CI job can therefore build an artifact, add it, and test a Nix expression that would download it from a release that doesn't exist yet.
+- **Measured** (x86-64 Linux, template environment already present): entering an ASAP7 shell the first time builds only the tree, a 0.14 MiB download. A full headless run takes 37 s, including the template's own pip steps: the shell, `make update-pdk`, four netlists, four simulations and `make spice`.
+
 ## Sources
 
 - GitHub Actions runner images and labels: [actions/runner-images README](https://github.com/actions/runner-images); [Ubuntu 26.04 general availability](https://github.com/actions/runner-images/issues/14747); [macOS 15 Intel image](https://github.com/actions/runner-images/issues/13045).

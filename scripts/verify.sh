@@ -19,7 +19,9 @@
 #   5. Each Xschem netlist (template and standalone) simulates and matches its
 #      hand-written deck: symbols, corner block and netlisting are right.
 #   6. Ring oscillator: ff faster than tt faster than ss, for the decks and the netlists.
-#   --no-xschem: checks 1, 2 and 6 for the decks only, with ngspice alone (for machines
+#   7. With Nix: nix/pdk.nix, the tree TinyTapeout_Flows uses when a project selects ASAP7,
+#      has the same models as check 1, and check 3's block netlists and simulates with it.
+#   --no-xschem: checks 1, 2, 6 and 7 for the decks only, with ngspice alone (for machines
 #   without Xschem, such as CI's macOS runners).
 #   --render: SVG of every testbench and symbol in build/verify/img (plus PNG when
 #   inkscape is available) for a visual check.
@@ -268,8 +270,55 @@ for src in deck $SETS; do
   fi
 done
 
+# The tree that TinyTapeout_Flows' shell sets PDK_ROOT to when a project selects ASAP7.
+echo "7. PDK tree for TinyTapeout_Flows (nix/pdk.nix)"
+if ! command -v nix-build >/dev/null 2>&1; then
+  echo "  SKIP  needs nix-build (the template's shell builds this tree with Nix)"
+elif ! TREE="$(nix-build "$OSNAP7/nix/pdk.nix" --no-out-link 2>"$OUT/log/pdk-nix")"; then
+  bad "nix-build nix/pdk.nix failed: $(tail -n 1 "$OUT/log/pdk-nix")"
+else
+  TREE_MODELS="$TREE/asap7/libs.tech/ngspice"
+  # Its models must equal the ones checked above. A build.py compile uses OpenVAF's official
+  # release rather than Nix's, so there only the cards are compared.
+  files="cards/7nm_TT.pm cards/7nm_FF.pm cards/7nm_SS.pm"
+  if [ -L "$ASAP7_MODELS" ] || grep -q '^OSNAP7 prebuilt' "$ASAP7_MODELS/build-info.txt" 2>/dev/null; then
+    files="bsimcmg.osdi $files"
+  fi
+  differ=""
+  for f in $files; do cmp -s "$TREE_MODELS/$f" "$ASAP7_MODELS/$f" || differ="$differ $f"; done
+  if [ -z "$differ" ]; then
+    ok "nix/pdk.nix: byte-identical to the models above ($files)"
+  else
+    bad "nix/pdk.nix: its models differ from $ASAP7_MODELS in:$differ"
+  fi
+  if [ $TEMPLATE -eq 1 ]; then
+    # The template block of check 3, now with PDK_ROOT at the tree, as in the template's shell.
+    pdktree() { ( export PDK_ROOT="$TREE" ASAP7_MODELS="$TREE_MODELS"; "$@" ); }
+    mkdir -p "$OUT/netlist-pdktree"
+    if pdktree env IN_NIX_SHELL="${IN_NIX_SHELL:-impure}" make -s -C "$BLK/build/schematic" update-pdk > "$OUT/log/pdktree-update-pdk" 2>&1; then
+      ok "pdk tree: make update-pdk: $(grep -o 'PDK: [^ ]*' "$OUT/log/pdktree-update-pdk")"
+    else
+      bad "pdk tree: make update-pdk failed: $(tail -2 "$OUT/log/pdktree-update-pdk")"
+    fi
+    for tb in $TBS; do
+      ( cd "$BLK/build/schematic" &&
+        pdktree "$XSCHEM" -n -s -q -x -r -o "$OUT/netlist-pdktree" "$TESTS/$tb.sch" > "$OUT/log/xschem_pdktree_$tb" 2>&1 )
+      netlist_ok "$OUT/netlist-pdktree/$tb.spice" "$OUT/log/xschem_pdktree_$tb" "pdk tree: netlisted $tb.sch"
+    done
+    if grep -q -F ".lib \"$TREE_MODELS/asap7.lib\" tt" "$OUT/netlist-pdktree/test_inv.spice" 2>/dev/null; then
+      ok "pdk tree: the corner block loads the tree's own models"
+    else
+      bad "pdk tree: test_inv.spice does not load $TREE_MODELS/asap7.lib"
+    fi
+    sim "$OUT/netlist-pdktree" "$OUT/netlist-pdktree/test_inv.spice" "$OUT/log/pdktree_inv"
+    for k in tphl tplh; do
+      compare "pdk tree test_inv $k" "$(value $k "$OUT/log/pdktree_inv")" "$(value $k "$OUT/log/deck_inv")" $MATCH_TOL
+    done
+  fi
+fi
+
 if [ $RENDER -eq 1 ]; then
-  echo "7. Render (visual check)"
+  echo "8. Render (visual check)"
   mkdir -p "$OUT/img"
   for f in "$TESTS"/*.sch "$XSCHEM_DIR"/asap7/*.sym; do
     name="$(basename "${f%.*}")"
