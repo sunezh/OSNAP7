@@ -9,8 +9,8 @@
 #   OpenVAF      OpenVAF-Reloaded from nixpkgs (`openvaf`, binary openvaf-r). Only
 #                nixos-unstable packages it; the pinned revision is prebuilt on
 #                cache.nixos.org for x86_64-linux, aarch64-linux and aarch64-darwin.
-# The conversion and the asap7.lib text come from models/asap7_models.py, shared with
-# build.py.
+# The conversion and the asap7.lib text come from models/asap7_models.py, and the passive
+# components from models/passives.py, both shared with build.py.
 #
 # Output (the directory $ASAP7_MODELS points to):
 #   bsimcmg.osdi  BSIM-CMG as a 4-terminal device, compiled with `--target_cpu generic` so
@@ -19,6 +19,7 @@
 #   asap7.lib     sections tt / ff / ss. Each section loads bsimcmg.osdi itself (pre_osdi)
 #                 and includes that corner's card, so a netlist needs a single line:
 #                   .lib "$ASAP7_MODELS/asap7.lib" tt
+#   passives.spice  metal resistors and MOM capacitors, included by every section
 #   cards/        the ASAP7 cards converted for BSIM-CMG 111
 #   licenses/     ASAP7 (BSD-3-Clause) and BSIM-CMG (ECL-2.0) license texts
 #
@@ -47,10 +48,13 @@ let
   asap7 = pinned "asap7";
   bsimcmg = pinned "bsimcmg";
   script = ../models/asap7_models.py;
+  passives = ../models/passives.py;
 
   # Both routes must compile with the same OpenVAF-Reloaded version.
   pinnedOpenvaf = lib.removeSuffix "mob" (lib.removePrefix "v" pins.openvaf.version);
-in
+
+  # The packaged part: the OSDI, the cards and the licenses.
+  compiled =
 assert lib.assertMsg (pkgs.openvaf.version == pinnedOpenvaf)
   "nixpkgs has OpenVAF ${pkgs.openvaf.version}, but models/sources.json pins ${pins.openvaf.version}";
 # runCommandCC rather than runCommand: openvaf-r links the .osdi with the C compiler.
@@ -75,4 +79,13 @@ pkgs.runCommandCC "osnap7-asap7-models" { nativeBuildInputs = [ pkgs.openvaf pkg
     fi
   ''}
   python3 ${script} lib $out
+'';
+in
+# A step of its own, because bsimcmg.osdi contains its derivation's output path: any change to
+# the derivation above changes that file, and with it every platform's release package.
+pkgs.runCommand "osnap7-asap7-models" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+  cp -r ${compiled} $out
+  chmod -R u+w $out
+  python3 ${script} lib $out
+  python3 ${passives} $out
 ''

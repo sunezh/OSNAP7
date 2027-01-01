@@ -10,8 +10,8 @@ build that env.sh links at pdk/asap7/libs.tech/ngspice) into
 The archive is reproducible (fixed file order, owner, permissions and timestamps), so the
 same build always gives the same SHA-256. It also records the inputs the models were
 built from (inputs.json); models/build.py refuses a package whose inputs no longer match
-models/sources.json. asap7.lib is left out: build.py writes it for the folder where the
-models get installed.
+models/sources.json. asap7.lib and passives.spice are left out: build.py writes them in the
+folder where the models get installed.
 
 --check        afterwards, compare the archive with the package models/sources.json pins
                for this platform; exit status 1 if it differs or none is pinned.
@@ -122,7 +122,8 @@ def main() -> None:
             "The exact inputs are in inputs.json.\n"),
     }
 
-    files = sorted(p for p in models.rglob("*") if p.is_file() and p.name != "asap7.lib")
+    files = sorted(p for p in models.rglob("*")
+                   if p.is_file() and p.name not in ("asap7.lib", build.passives.NAME))
     args.out.mkdir(parents=True, exist_ok=True)
     archive = args.out / f"{TOP}-{key}.tar.gz"
     raw = io.BytesIO()

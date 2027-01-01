@@ -34,11 +34,12 @@ let
   }.${system} or null;
   asset = if key == null then null else pins.prebuilt.assets.${key} or null;
 
-  # Only the three files build.py needs (no __pycache__ from a working copy).
+  # Only the files build.py needs (no __pycache__ from a working copy).
   scripts = builtins.path {
     name = "osnap7-model-scripts";
     path = ../models;
-    filter = path: type: builtins.elem (baseNameOf path) [ "build.py" "asap7_models.py" "sources.json" ];
+    filter = path: type: builtins.elem (baseNameOf path)
+      [ "build.py" "asap7_models.py" "passives.py" "sources.json" ];
   };
 
   package = p.fetchurl {

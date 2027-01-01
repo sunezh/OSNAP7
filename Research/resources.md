@@ -347,3 +347,61 @@ The values match the x86-64 Linux references to within 0.01%. For example, TT sa
   - **The image is built after the setup steps.** With Docker absent, setup now reaches its Docker installation step.
   - **A fontconfig file generated from the shell's own fonts** (`makeFontsConf`), used only where `/etc/fonts/fonts.conf` is missing. Xschem's message disappears, and fontconfig finds the shell's fonts.
   - **Image rebuilds:** any change to the template's `.nix` files rebuilds the macOS image from scratch on its next start. The environment is built in a single image layer after those files are copied in, so that layer cannot be reused.
+
+
+## 14. Leakage accuracy (MOD-1)
+
+Question: is BSIM-CMG 111, which OSNAP7 uses, the reason the off-currents differ from the paper, given that the ASAP7 cards were made for BSIM-CMG 107? Measured 2026-12-31 on x86-64 Linux with ngspice 45 and Xyce 7.10.0, TT, 25 °C, `l=20n`, per fin. `scripts/cmg107_check.py` repeats the comparison in a few seconds.
+
+### Findings
+
+1. **BSIM-CMG 107 reproduces the paper.** Idsat, Ieff, Ioff, Vtsat and Vtlin of all eight devices (40 values) equal Tables 3 and 4 at their printed precision, except one Ieff that differs by 0.01 µA. This holds at `l=20n` but not at the card default of 21 nm, so the paper used 20 nm as well.
+2. **The newer version causes the low channel leakage.** It is 0.54–0.56× the 107 value for NMOS and 0.79–0.83× for PMOS.
+3. **Gate-induced drain leakage (GIDL) does not depend on the version.** It is identical in 107 and 111. The paper's NMOS Ioff matches the 107 current only without GIDL.
+4. **The cause of finding 2 is the description of the fin,** which changed between BSIM-CMG 108 and 110.
+
+### Method
+
+- **BSIM-CMG 107 in Xyce.** Xyce has 107.0.0 built in (MOSFET level 107), as well as 108, 110 and 111.2.1. It runs the original HSPICE cards; only `level` and `version` change. nixpkgs' Xyce is prebuilt on cache.nixos.org (`nix/xyce.nix`).
+- **The simulator is not a factor.** Xyce's 111.2.1 and ngspice's 111.0.0 give the same off-currents at every terminal, to about 0.1 fA, once two differences are removed:
+  - Xyce's 111.2.1 has no `XL` parameter, so the cards' 1 nm has to be added to `l`.
+  - It adds `gmin` (10⁻¹² S by default) between drain and body, which is 0.7 pA at 0.7 V.
+- **Read small currents at 0 V terminals.** At the 0.7 V drain, rounding in ngspice is up to 0.2 pA, and tighter tolerances don't reduce it. The NMOS off-current is therefore the sum of the source, gate and body currents. `scripts/paper_check.py` does this too since MOD-1; it used to report 5.1 pA for SRAM NMOS instead of 4.9 pA.
+
+### NMOS off-current by terminal (pA per fin)
+
+| Device | Version | Source (channel) | Gate | Body (GIDL) | Drain (sum) | Paper |
+|---|---|---|---|---|---|---|
+| SRAM | 107 | 0.77 | 0.13 | 4.06 | 4.96 | 1 |
+| | 111 | 0.42 | 0.45 | 4.06 | 4.93 | |
+| RVT | 107 | 19.05 | 0.13 | 6.04 | 25.22 | 19 |
+| | 111 | 10.25 | 0.34 | 6.04 | 16.63 | |
+| LVT | 107 | 242.03 | 0.13 | 5.43 | 247.58 | 242 |
+| | 111 | 132.74 | 0.27 | 5.43 | 138.44 | |
+| SLVT | 107 | 2443.86 | 0.13 | 4.86 | 2448.85 | 2444 |
+| | 111 | 1367.80 | 0.22 | 4.86 | 1372.88 | |
+
+PMOS drain current, 107 / 111 / paper: SRAM 4.14 / 3.45 / 4, RVT 22.60 / 17.92 / 23, LVT 230.4 / 182.7 / 230, SLVT 2410 / 1919 / 2410. PMOS GIDL is negligible with these cards.
+
+### GIDL
+
+- The equation is the same in both sources, and so are the defaults the cards leave unset (`CGIDL` 0.5, `PGIDL` 1). Worked out by hand it gives 4.062 pA for SRAM NMOS, as both simulators do.
+- With GIDL, the 107 drain current rounds to 0.005, 0.025, 0.248 and 2.449 nA. The paper lists 0.001, 0.019, 0.242 and 2.444 nA, which matches the source current alone (with or without the 0.13 pA of gate current).
+- **What the paper did is an inference.** It used HSPICE, which was not available here. It may have measured the source current, or HSPICE may have treated GIDL differently.
+- The 4–6 pA are what the published cards specify, so OSNAP7 keeps them. In circuits they matter mostly for SRAM NMOS.
+
+### Fin description
+
+- **107 uses the fin thickness,** `TFIN` = 6.5 nm. **110 and later use 2 × area / perimeter,** here 2 × 208 nm² / 70.5 nm = 5.9 nm.
+- That length enters the short-channel scaling length (3.85 nm in 107, 3.65 nm in 111), the quantum-mechanical threshold shift and the channel charge.
+- NMOS changes more than PMOS because the cards scale the quantum-mechanical shift by `qmfactor` = 2.5 for NMOS and 0 for PMOS.
+- **Test:** 111 can take the fin from parameters: `GEOMOD=4` with `W_UFCM`, `CINS_UFCM` and `ACH_UFCM`, and `THETASCE`, `THETASW` and `THETADIBL` for the scaling length. With 107's values, 111 matches the 107 channel leakage within 0.7% and Vtsat within 0.3 mV on all eight devices. Setting only the scaling length closes about a sixth of the gap for NMOS and half for PMOS.
+- Drive current recovers only partly: it stays 1–3% below 107. That part was not traced.
+
+### Subthreshold swing and DIBL
+
+BSIM-CMG 107 does not reproduce the paper's values for these two with the definitions in `scripts/paper_check.py`: swing is 1–6% below the paper and DIBL about 30% above it. Since everything else matches, the paper probably defines them differently. The differences from the paper therefore say little about the models. Compared with 107, 111 is within 1% for swing and 7–10% low for DIBL.
+
+### Outcome
+
+The models are unchanged; only the documentation and the checks are new. The parameters used in the fin test could correct the leakage without going back to BSIM-CMG 107. Only DC behaviour was tested with them, not capacitance, speed or the FF and SS corners.

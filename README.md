@@ -6,6 +6,7 @@
 
 What you get:
 - 8 transistor symbols;
+- metal resistors and a metal finger (MOM) capacitor, estimated from ASAP7's published metal stack;
 - a corner block (tt / ff / ss);
 - example testbenches;
 - device models for x86-64 and ARM Linux and for Apple Silicon, built with Nix or installed without it;
@@ -140,6 +141,25 @@ Saturation current per fin (TT, 25 °C, |Vgs| = |Vds| = 0.7 V), in µA:
 | NMOS | 49.1 | 43.3 | 35.9 | 26.5 |
 | PMOS | 44.7 | 38.9 | 31.9 | 26.0 |
 
+### Resistors and capacitors
+ASAP7 has no passives of its own. These are **estimates from its published metal dimensions, not foundry data**; [Research/passives.md](Research/passives.md) has the sources and the accuracy.
+
+| Symbol | Model | Properties |
+|---|---|---|
+| `asap7/res_metal.sym` | `res_m1` to `res_m9` | `model` (the metal layer), `w`, `l`, `mult` |
+| `asap7/cap_mom.sym` | `cap_mom` | `w`, `l` (the area it covers), `bot`, `top` (lowest and highest metal layer), `mult` |
+
+| Layers | Minimum `w` | Resistance at minimum `w` | Capacitance per layer |
+|---|---|---|---|
+| M1–M3 | 18 nm | 66.6 Ω/µm | 2.47 fF/µm² |
+| M4–M5 | 24 nm | 31.8 Ω/µm | 1.85 fF/µm² |
+| M6–M7 | 32 nm | 15.5 Ω/µm | 1.39 fF/µm² |
+| M8–M9 | 40 nm | 9.0 Ω/µm | 1.11 fF/µm² |
+
+- **Set `w` when you change a resistor's layer.** The symbol starts at M1's minimum of 18 nm, and nothing checks the width.
+- **The capacitor's default stack,** M4 to M7, gives 6.5 fF/µm². Connect its SUB pin to GND.
+- **Netlist lines:** `XR1 p m res_m1 w=18n l=1u m=1` and `XC1 p m sub cap_mom w=2u l=2u bot=4 top=7 m=1`.
+
 ## Hand-written netlists
 
 One line loads the models and the device. Pass `l=20n` on every transistor, as the symbols do:
@@ -148,9 +168,10 @@ One line loads the models and the device. Pass `l=20n` on every transistor, as t
 .lib "$ASAP7_MODELS/asap7.lib" tt
 N1 out in vdd vdd pmos_rvt l=20n nfin=2
 N2 out in 0 0 nmos_rvt l=20n nfin=2
+X1 out 0 0 cap_mom w=1u l=1u bot=4 top=7
 ```
 
-`scripts/decks/` has complete examples: `idsat.sp`, `inv.sp` and `ringosc.sp`. Run them with `ngspice -b`.
+`scripts/decks/` has complete examples: `idsat.sp`, `inv.sp`, `ringosc.sp` and `passives.sp`. Run them with `ngspice -b`.
 
 ## Examples (`pdk/asap7/libs.tech/xschem/asap7_tests/`)
 
@@ -159,20 +180,22 @@ N2 out in 0 0 nmos_rvt l=20n nfin=2
 | `test_nmos.sch`, `test_pmos.sch` | Idsat per fin for all four flavours; Id and gm/Id against Vgs |
 | `test_inv.sch` | Inverter delay (tpHL, tpLH) into 1 fF |
 | `test_ringosc.sch` | 5-stage ring oscillator built from the `inv.sch` cell; frequency at the chosen corner |
+| `test_passives.sch` | Metal resistors, a MOM capacitor and an RC low-pass filter |
 
 Each one prints its results and writes its waveforms to `<name>.raw` next to the netlist, where Xschem's waveform viewer looks for them. Started from Xschem's Simulate button, it also plots them.
 
 ## Limitations
 
-- **FinFETs only.** ASAP7 has no resistors, capacitors, inductors or diodes. Use Xschem's ideal `devices/res.sym`, `capa.sym` and `ind.sym`, or MOS capacitors.
+- **Resistors and capacitors are estimates** ([details](Research/passives.md#5-limits)). They have no corners or mismatch, and resistors have no parasitic capacitance or end vias.
+- **No other devices.** ASAP7 has no MIM capacitors, high-resistance film, inductors or diodes. Use Xschem's ideal `devices/res.sym`, `capa.sym` and `ind.sym`, or a transistor with drain and source tied as a MOS capacitor.
 - **TT/FF/SS corners only.** There are no skewed corners and no mismatch or Monte Carlo data.
 - **1/f noise is not calibrated.** Noise analysis works, but the ASAP7 cards set no flicker-noise parameters, so 1/f noise uses BSIM-CMG's built-in defaults. Treat low-frequency noise numbers as rough.
-- **Accuracy against the ASAP7 paper** (run `python3 scripts/paper_check.py` for the full table):
+- **Accuracy against the ASAP7 paper** (run `python3 scripts/paper_check.py` for the full table). The cards were made for BSIM-CMG 107, which reproduces the paper's currents and thresholds. OSNAP7 runs them on BSIM-CMG 111, which describes the fin differently ([details](Research/resources.md#14-leakage-accuracy-mod-1)):
   - Drive current is 2–7% low.
   - Thresholds are within 17 mV.
-  - Subthreshold swing is within 6%.
-  - DIBL is about 20% high.
-  - **Leakage is rough:** most off-currents are 0.6–0.9× the paper's. SRAM NMOS is 5×, because BSIM-CMG's gate-induced drain leakage adds about 4–6 pA per fin.
+  - **Channel leakage is low:** about 0.55× for NMOS and 0.8× for PMOS.
+  - **NMOS off-current also includes gate-induced drain leakage,** 4–6 pA per fin. The cards specify it and 107 gives the same amount, but the paper's table evidently leaves it out. It matters most for SRAM NMOS: 4.9 pA in total, where the paper lists 1 pA.
+  - Subthreshold swing and DIBL differ from the paper by up to 6% and about 20%, but BSIM-CMG 107 doesn't match the paper's values either, so the paper probably defines them differently. Compared with 107, swing is within 1% and DIBL is 7–10% low.
 - **Schematic and simulation only.** No layout, DRC or LVS. ASAP7 cannot be fabricated, so TinyTapeout work stays on sky130.
 - **Not included (yet):** standard cells, 3-terminal transistor symbols, and gm/Id annotation on the symbols.
 - **The template's `make sim` doesn't work** while SpiceRack is unavailable upstream. Simulate from Xschem or with `ngspice -b`.
@@ -182,9 +205,10 @@ Each one prints its results and writes its waveforms to `<name>.raw` next to the
 ```bash
 scripts/verify.sh            # add --render for SVG/PNG images of every testbench and symbol
 python3 scripts/paper_check.py   # compares all 8 devices with the ASAP7 paper's device tables
+python3 scripts/passives_check.py   # compares the resistor and capacitor estimates with published values
 ```
 
-The script runs headless and prints PASS/FAIL per check. It runs 67 checks on x86-64 and 66 on ARM, where the AVX-512 check does not apply. Without Nix it runs 58 and 57, and fewer with `--no-template`. It needs bash 3.2 or newer. It checks:
+The script runs headless and prints PASS/FAIL per check. It runs 86 checks on x86-64 and 85 on ARM, where the AVX-512 check does not apply. Without Nix it runs 76 and 75, and fewer with `--no-template`. It needs bash 3.2 or newer. It checks:
 - the models (Nix build or `build.py` install), including `env.sh`'s check that a `build.py` install is for this platform and location;
 - the hand-written decks against known values;
 - a throwaway block built from the template's own schematic files (`make update-pdk` plus netlisting, the same way `make schematic` loads them);
@@ -194,7 +218,7 @@ The script runs headless and prints PASS/FAIL per check. It runs 67 checks on x8
 
 Options:
 - `--no-template` skips the template check, for machines without the template or network.
-- `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (15 checks on ARM and 16 on x86-64, one more each with Nix), for machines without Xschem.
+- `--no-xschem` checks only the models and the hand-written decks, with ngspice alone (21 checks on ARM and 22 on x86-64, one more each with Nix), for machines without Xschem.
 - `TT_FLOWS=<path>` tests against a local template clone. Without it, the script clones the template from GitHub into `build/` on first use.
 - `XSCHEM` / `NGSPICE` override the tools.
 - `export PATH="$(nix-build nix/tools.nix --no-out-link)/bin:$PATH"` puts the reference tools on PATH: Xschem 3.4.7 and ngspice 45, from the same pinned nixpkgs as the models (ngspice only on macOS). On macOS this ngspice is slow with its default thread count; see [macOS](#macos).
@@ -219,6 +243,7 @@ Each Nix job also builds that platform's release package and compares it with th
 |---|---|
 | `models/sources.json` | Every pinned input, shared by both build routes: the 14 ASAP7 and BSIM-CMG source files with their SHA-256, the nixpkgs revision, OpenVAF-Reloaded's release binaries, and the prebuilt model packages. |
 | `models/asap7_models.py` | Makes BSIM-CMG a 4-terminal device named `bsimcmg`, converts the ASAP7 HSPICE cards (BSIM-CMG 107) for it, and writes `asap7.lib`. Stops the build if the upstream text it edits ever changes. |
+| `models/passives.py` | Writes the resistors and the MOM capacitor (`passives.spice`) into the finished model folder and includes them from `asap7.lib`, in both build routes. It holds their constants and sources. |
 | `nix/models.nix` | The Nix route. Builds the models from the pinned files with OpenVAF-Reloaded from nixpkgs (prebuilt on cache.nixos.org), compiling `bsimcmg.osdi` with `--target_cpu generic` so it runs on any CPU of its architecture. `asap7.lib`'s sections load that OSDI themselves. |
 | `models/build.py` | The route without Nix. Installs the prebuilt models on Linux (x86-64 and ARM) and Apple Silicon. On Intel Macs, or with `--compile`, it compiles them with OpenVAF-Reloaded's official release; on macOS it first re-signs that release's libraries, whose published signatures are invalid. OpenVAF's Linux release isn't used by default because it needs a system-wide LLVM 21. |
 | `models/package.py` | For maintainers and CI: packs the Nix-built models into a reproducible release asset for `build.py` (one per platform), recording the inputs they were built from. `--check` compares a package with the pinned one; `--assets DIR` prints the `"assets"` block for `sources.json`. |
@@ -227,8 +252,9 @@ Each Nix job also builds that platform's release package and compares it with th
 | `nix/pdk.nix` | The complete PDK tree (`asap7/libs.tech/xschem` and `ngspice`) that TinyTapeout_Flows' shell points `PDK_ROOT` at. The template pins an OSNAP7 release and imports this file. It uses the prebuilt package for the system (installed by `build.py --package`), otherwise `nix/models.nix`. |
 | `env.sh` | For older template copies and standalone use. Uses the models `build.py` installed if present, after checking they were installed for this platform and location; otherwise builds them with Nix into the link `pdk/asap7/libs.tech/ngspice`, which keeps them safe from Nix garbage collection. Exports `PDK_ROOT`, `PDK=asap7` and `ASAP7_MODELS`. Works in bash and zsh. |
 | `pdk/asap7/libs.tech/xschem/xschemrc` | Sourced by the template's xschemrc through `$PDK_ROOT/$PDK`, or by your own xschemrc. It only appends to the library path. |
-| `scripts/gen_symbols.py` | Generates the 8 transistor symbols. Change the script, not the `.sym` files. |
-| `scripts/verify.sh`, `scripts/paper_check.py`, `scripts/decks/` | Checks: the headless installation check; the comparison with the ASAP7 paper; the hand-written reference netlists. |
+| `scripts/gen_symbols.py` | Generates the 8 transistor symbols, the resistor and the capacitor. Change the script, not the `.sym` files. |
+| `scripts/verify.sh`, `scripts/paper_check.py`, `scripts/passives_check.py`, `scripts/decks/` | Checks: the headless installation check; the comparison with the ASAP7 paper; the comparison of the resistors and capacitor with published values; the hand-written reference netlists. |
+| `scripts/cmg107_check.py`, `nix/xyce.nix` | Compares BSIM-CMG 111 with 107, the version the cards were made for, and with the paper. BSIM-CMG 107 runs in Xyce, which `nix/xyce.nix` provides from the pinned nixpkgs. Only this script needs Xyce, and CI doesn't run it. |
 
 Both routes download only from GitHub (and, with Nix, the official NixOS cache), and only on the first run. nixpkgs is pinned to a nixos-unstable revision because only that branch packages OpenVAF; that revision is cached for x86-64 Linux, ARM Linux and Apple Silicon.
 
@@ -241,7 +267,7 @@ To update an input (maintainers):
 
 Every release pins its own tag in `"prebuilt"`, even when the models are unchanged. CI's tag check requires it, and the packages are then byte-identical to the previous release's. The template pins OSNAP7 releases in `.flows/env/osnap7.nix`: after a release, update its `version` and `sha256` there (`nix-prefetch-url --unpack https://github.com/sunezh/OSNAP7/archive/refs/tags/<tag>.tar.gz`).
 
-Background research and design decisions: [Research/resources.md](Research/resources.md).
+Background research and design decisions: [Research/resources.md](Research/resources.md), and [Research/passives.md](Research/passives.md) for the resistors and capacitor.
 
 ## Future work
 
@@ -259,8 +285,8 @@ Task codes are stable; refer to them in issues, branches and commits (e.g. `MOD-
 
 | Code | Task | Details |
 |---|---|---|
-| MOD-1 | Leakage accuracy | Off-currents differ from the paper by up to 5×, mostly from gate-induced drain leakage. Compare against BSIM-CMG 107, the version the cards were made for, to see whether the newer model is the cause. |
-| MOD-2 | Passive components | ASAP7 has no resistors or capacitors. Derive metal resistors and MOM capacitors from the BEOL stack (M1–M9) and add MOS capacitors from the FinFETs. The paper gives geometry (widths, pitches, aspect ratios) but no Ω/□ or F/area, so these are estimated from assumed copper resistivity and dielectric constant. OpenROAD-flow-scripts' ASAP7 per-layer R/C can provide or cross-check the numbers. The results are estimates, not foundry data. |
+| MOD-1 | Leakage accuracy (**done**) | Compared with BSIM-CMG 107, the version the cards were made for (`scripts/cmg107_check.py`). The newer model is why channel leakage is low: it describes the fin differently. It is not why SRAM NMOS is 5× the paper: gate-induced drain leakage is the same in both versions, and the paper's table evidently leaves it out. The models are unchanged. See [Research/resources.md](Research/resources.md#14-leakage-accuracy-mod-1). |
+| MOD-2 | Passive components (**done**) | Metal resistors on M1–M9 and a MOM capacitor, estimated from ASAP7's published metal dimensions and resistivities and compared with OpenROAD-flow-scripts' values (`scripts/passives_check.py`). MIM and MOS capacitors were left out: ASAP7 has no MIM layer, and a MOS capacitor is just a transistor with drain and source tied. See [Research/passives.md](Research/passives.md). |
 | MOD-3 | Independence from EDA-Packaged (**done**) | The models are built from original sources only (see How it works). Outputs are identical to the previous EDA-Packaged-based build: same cards, same results. |
 
 **Environment and tooling**

@@ -23,7 +23,7 @@ Intel Mac      compiles the models like nix/models.nix, with the official OpenVA
                the repository is read-only, such as inside a Nix build (nix/pdk.nix).
 
 Output, by default pdk/asap7/libs.tech/ngspice (where env.sh looks):
-  bsimcmg.osdi  asap7.lib  cards/  licenses/  build-info.txt
+  bsimcmg.osdi  asap7.lib  passives.spice  cards/  licenses/  build-info.txt
 Downloads are kept in build/downloads/, so running it again needs no network. asap7.lib
 holds absolute paths (ngspice needs that): run this again if the repository moves.
 """
@@ -45,6 +45,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import asap7_models  # noqa: E402  (the conversion shared with nix/models.nix)
+import passives  # noqa: E402  (resistors and capacitors, also shared)
 
 DEFAULT_OUT = ROOT / "pdk/asap7/libs.tech/ngspice"
 DOWNLOADS = ROOT / "build/downloads"
@@ -315,12 +316,14 @@ def main() -> None:
         print(f"OSNAP7 build.py: installing prebuilt ASAP7 models for {key}")
         folder = install_prebuilt(pins, key, args.package.absolute() if args.package else None)
 
-    # Replace the previous build.py output, then write asap7.lib for the final location.
+    # Replace the previous build.py output, then write asap7.lib and passives.spice for the
+    # final location (neither is in the prebuilt package).
     if out.exists():
         shutil.rmtree(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(folder), str(out))
     asap7_models.write_lib(out)
+    passives.install(out)
     shutil.rmtree(WORK)
     print(f"Done: {out}\nNext: source {ROOT}/env.sh")
 

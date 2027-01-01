@@ -5,7 +5,7 @@
 #   /path/to/OSNAP7/scripts/verify.sh [--no-template] [--no-xschem] [--render]
 #
 # Checks
-#   1. Models: asap7.lib and bsimcmg.osdi exist (Nix build or models/build.py), env.sh
+#   1. Models: asap7.lib, bsimcmg.osdi and passives.spice exist (Nix build or models/build.py), env.sh
 #      accepts them (models/build.py: installed for this machine and this location), and
 #      the OSDI has no AVX-512 instructions.
 #   2. The hand-written decks in scripts/decks give the reference values below (model drift).
@@ -18,7 +18,8 @@
 #      testbench netlists with no PDK variables set, and the user's path survives.
 #   5. Each Xschem netlist (template and standalone) simulates and matches its
 #      hand-written deck: symbols, corner block and netlisting are right.
-#   6. Ring oscillator: ff faster than tt faster than ss, for the decks and the netlists.
+#   6. Corners: ring oscillator ff faster than tt faster than ss, for the decks and the
+#      netlists; passives load in ff and ss too, with the same values as in tt.
 #   7. With Nix: nix/pdk.nix, the tree TinyTapeout_Flows uses when a project selects ASAP7,
 #      has the same models as check 1, and check 3's block netlists and simulates with it.
 #   --no-xschem: checks 1, 2, 6 and 7 for the decks only, with ngspice alone (for machines
@@ -75,11 +76,15 @@ ref() {
     p_slvt) echo 44.75 ;; p_lvt) echo 38.92 ;; p_rvt) echo 31.86 ;; p_sram) echo 25.97 ;;
     tphl) echo 7.290e-12 ;; tplh) echo 8.378e-12 ;;
     f_tt) echo 34.22 ;; f_ff) echo 38.76 ;; f_ss) echo 29.64 ;;
+    # Passives: worked out by hand from the formulas in Research/passives.md.
+    r_m1) echo 66.62 ;; r_m8) echo 6.784 ;; c_mom) echo 25.88 ;; c_sub) echo 0.1887 ;;
+    f3db) echo 9.774e8 ;;
   esac
 }
 REF_TOL=0.01     # decks against the reference values
 MATCH_TOL=0.001  # Xschem netlists against the decks (same circuit, so identical)
-TBS="test_nmos test_pmos test_inv test_ringosc"
+TBS="test_nmos test_pmos test_inv test_ringosc test_passives"
+PASSIVES="r_m1 r_m8 c_mom c_sub f3db"   # results of passives.sp and test_passives.sch
 
 pass=0 fail=0
 ok()  { printf '  PASS  %s\n' "$*"; pass=$((pass + 1)); }
@@ -106,7 +111,7 @@ netlist_ok() { # NETLIST LOG LABEL
   local problem
   problem="$(grep -i -E 'not found|error' "$2" | grep -v '^Fontconfig error: ' | head -n 1)"
   if [ -s "$1" ] && [ -z "$problem" ]; then
-    ok "$3 ($(grep -c -E '^N' "$1") N-prefix device lines)"
+    ok "$3 ($(grep -c -E '^N|^X.* (res_m[1-9]|cap_mom) ' "$1") ASAP7 device lines)"
   else
     bad "$3: ${problem:-no netlist written}"
   fi
@@ -129,10 +134,11 @@ else
 fi
 
 echo "1. Models"
-if [ ! -f "$ASAP7_MODELS/asap7.lib" ] || [ ! -f "$ASAP7_MODELS/bsimcmg.osdi" ]; then
-  bad "no models at $ASAP7_MODELS (see the README: source env.sh, or python3 models/build.py)"
+for f in asap7.lib bsimcmg.osdi passives.spice; do
+  [ ! -f "$ASAP7_MODELS/$f" ] || continue
+  bad "no $f in $ASAP7_MODELS (see the README: source env.sh, or python3 models/build.py)"
   echo "$pass passed, $fail failed"; exit 1
-fi
+done
 # env.sh's own check, so a folder installed for another platform or location (which only
 # fails later, in ngspice) is reported with its fix. For a Nix link it also runs nix-build.
 if ! envsh="$(bash -c 'source "$1"' verify.sh "$OSNAP7/env.sh" 2>&1)"; then
@@ -160,6 +166,10 @@ for k in tphl tplh; do compare "deck inverter $k [s]" "$(value $k "$OUT/log/deck
 for c in tt ff ss; do
   sim "$OUT/log" "$DECKS/ringosc.sp" "$OUT/log/deck_ringosc_$c" $c
   compare "deck ring oscillator $c [GHz]" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" "$(ref f_$c)" $REF_TOL
+done
+for c in tt ff ss; do sim "$OUT/log" "$DECKS/passives.sp" "$OUT/log/deck_passives_$c" $c; done
+for k in $PASSIVES; do
+  compare "deck passives $k" "$(value $k "$OUT/log/deck_passives_tt")" "$(ref $k)" $REF_TOL
 done
 
 SETS=""
@@ -258,9 +268,13 @@ for set in $SETS; do
     sim "$dir" "$dir/test_ringosc.spice" "$OUT/log/${set}_ringosc_$c" $c
     compare "$set test_ringosc $c f_ghz" "$(value f_ghz "$OUT/log/${set}_ringosc_$c")" "$(value f_ghz "$OUT/log/deck_ringosc_$c")" $MATCH_TOL
   done
+  sim "$dir" "$dir/test_passives.spice" "$OUT/log/${set}_passives"
+  for k in $PASSIVES; do
+    compare "$set test_passives $k" "$(value $k "$OUT/log/${set}_passives")" "$(value $k "$OUT/log/deck_passives_tt")" $MATCH_TOL
+  done
 done
 
-echo "6. Corner ordering"
+echo "6. Corners"
 for src in deck $SETS; do
   ff=$(value f_ghz "$OUT/log/${src}_ringosc_ff"); tt=$(value f_ghz "$OUT/log/${src}_ringosc_tt"); ss=$(value f_ghz "$OUT/log/${src}_ringosc_ss")
   if awk -v a="$ff" -v b="$tt" -v c="$ss" 'BEGIN { exit !(a != "" && b != "" && c != "" && a > b && b > c) }'; then
@@ -269,6 +283,15 @@ for src in deck $SETS; do
     bad "$src ring oscillator ordering: ff '$ff' tt '$tt' ss '$ss'"
   fi
 done
+differ=""
+for c in ff ss; do for k in $PASSIVES; do
+  near "$(value $k "$OUT/log/deck_passives_$c")" "$(value $k "$OUT/log/deck_passives_tt")" 0 || differ="$differ $k($c)"
+done; done
+if [ -z "$differ" ]; then
+  ok "deck passives: the same values in ff and ss as in tt"
+else
+  bad "deck passives: not the same as in tt:$differ"
+fi
 
 # The tree that TinyTapeout_Flows' shell sets PDK_ROOT to when a project selects ASAP7.
 echo "7. PDK tree for TinyTapeout_Flows (nix/pdk.nix)"
@@ -279,8 +302,8 @@ elif ! TREE="$(nix-build "$OSNAP7/nix/pdk.nix" --no-out-link 2>"$OUT/log/pdk-nix
 else
   TREE_MODELS="$TREE/asap7/libs.tech/ngspice"
   # Its models must equal the ones checked above. A build.py compile uses OpenVAF's official
-  # release rather than Nix's, so there only the cards are compared.
-  files="cards/7nm_TT.pm cards/7nm_FF.pm cards/7nm_SS.pm"
+  # release rather than Nix's, so there only the cards and the passives are compared.
+  files="passives.spice cards/7nm_TT.pm cards/7nm_FF.pm cards/7nm_SS.pm"
   if [ -L "$ASAP7_MODELS" ] || grep -q '^OSNAP7 prebuilt' "$ASAP7_MODELS/build-info.txt" 2>/dev/null; then
     files="bsimcmg.osdi $files"
   fi

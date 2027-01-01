@@ -8,7 +8,8 @@ Microelectronics Journal 53 (2016), Tables 3 and 4: typical corner, 25 C, per fi
 VDD = 0.7 V.
   Idsat  |Id| at |Vgs| = |Vds| = 0.7 V
   Ieff   (Id(|Vgs|=0.7, |Vds|=0.35) + Id(|Vgs|=0.35, |Vds|=0.7)) / 2
-  Ioff   |Id| at Vgs = 0, |Vds| = 0.7 V
+  Ioff   |Id| at Vgs = 0, |Vds| = 0.7 V (NMOS: the sum of the source, gate and body currents,
+         because rounding at the 0.7 V drain is up to 0.2 pA, too much for the SRAM device)
   Vtsat  |Vgs| where |Id| = 10 nA per fin, |Vds| = 0.7 V   (Vtlin: |Vds| = 0.05 V)
   SS     swing over the decade below that point: |Vgs|(10 nA) - |Vgs|(1 nA), |Vds| = 0.7 V
   DIBL   (Vtlin - Vtsat) / 0.65 V
@@ -73,7 +74,6 @@ def deck(models: str, lparam: str) -> str:
                       f"let ih_{t}_{f} = abs(i(v{t}_{f}_half))",
                       f"let ilin_{t}_{f} = abs(i(v{t}_{f}_lin))",
                       f"meas dc idsat_{t}_{f} find id_{t}_{f} at={VDD}",
-                      f"meas dc ioff_{t}_{f} find id_{t}_{f} at=0",
                       f"meas dc il_{t}_{f} find id_{t}_{f} at={VHALF}",
                       f"meas dc ih_{t}_{f} find ih_{t}_{f} at={VDD}",
                       f"meas dc vtsat_{t}_{f} when id_{t}_{f}={ICC} rise=1",
@@ -84,10 +84,24 @@ def deck(models: str, lparam: str) -> str:
                      + [".endc", ".end", ""])
 
 
+def ioff_deck(models: str, lparam: str) -> str:
+    """Off-currents, each read from terminals at 0 V, where the drain's 0.7 V adds no rounding."""
+    lines = [f"* OSNAP7 paper check: Ioff ({lparam or 'card default l'})",
+             f'.lib "{models}/asap7.lib" tt', ".temp 25", f"vdd vdd 0 {VDD}"]
+    prints = []
+    for f in FLAVOURS:
+        lines += [f"v{x}_{f} {x}n_{f} 0 0" for x in "sgb"]
+        lines += [f"nn_{f} vdd gn_{f} sn_{f} bn_{f} nmos_{f} {lparam} nfin=1",
+                  f"vd_{f} dp_{f} 0 0", f"np_{f} dp_{f} vdd vdd vdd pmos_{f} {lparam} nfin=1"]
+        prints += [f"let ioff_n_{f} = abs(i(vs_{f}) + i(vg_{f}) + i(vb_{f}))",
+                   f"let ioff_p_{f} = abs(i(vd_{f}))", f"print ioff_n_{f} ioff_p_{f}"]
+    return "\n".join(lines + [".control", "op"] + prints + [".endc", ".end", ""])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--l", default="20n", help="gate length to pass, or 'none' (default 20n)")
-    ap.add_argument("--keep", action="store_true", help="keep the generated deck and log")
+    ap.add_argument("--keep", action="store_true", help="keep the generated decks and log")
     a = ap.parse_args()
     models = os.environ.get("ASAP7_MODELS", str(OSNAP7 / "pdk/asap7/libs.tech/ngspice"))
     ngspice = os.environ.get("NGSPICE", "ngspice")
@@ -96,9 +110,11 @@ def main():
     lparam = "" if a.l == "none" else f"l={a.l}"
 
     work = Path(tempfile.mkdtemp(prefix="osnap7_paper_"))
-    (work / "check.sp").write_text(deck(models, lparam))
-    log = subprocess.run([ngspice, "-b", str(work / "check.sp")], capture_output=True,
-                         text=True).stdout
+    log = ""
+    for name, text in (("check.sp", deck(models, lparam)), ("ioff.sp", ioff_deck(models, lparam))):
+        (work / name).write_text(text)
+        log += subprocess.run([ngspice, "-b", str(work / name)], capture_output=True,
+                              text=True).stdout
     (work / "check.log").write_text(log)
     val = {m.group(1): float(m.group(2)) for m in
            re.finditer(r"^(\w+)\s*=\s*([-+0-9.eE]+)", log, re.M)}
@@ -133,7 +149,7 @@ def main():
                 cells.append(f"{fmt.format(v)} / {fmt.format(ref)} / {diff}".rjust(26))
             print(f"{label:<13}" + "".join(cells))
     if a.keep or missing:
-        print(f"\ndeck and log kept in {work}")
+        print(f"\ndecks and log kept in {work}")
     else:
         shutil.rmtree(work)
     return 1 if missing else 0

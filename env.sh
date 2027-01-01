@@ -74,6 +74,11 @@ if [ "$_osnap7_ok" = 1 ]; then
       _osnap7_ok=0
     else
       _osnap7_route="models/build.py"
+      # Installed before OSNAP7 had passive components: the transistors still work.
+      if [ ! -f "$_osnap7_models/passives.spice" ]; then
+        echo "OSNAP7: warning: these models have no resistors and capacitors yet (res_m1-res_m9, cap_mom)." >&2
+        echo "  To add them, run: python3 $_osnap7_dir/models/build.py" >&2
+      fi
     fi
   elif command -v nix-build >/dev/null 2>&1; then
     # Ask Nix every time: quick when nothing changed, and it rebuilds after the pinned
